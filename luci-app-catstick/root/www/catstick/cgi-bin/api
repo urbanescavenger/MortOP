@@ -1,0 +1,1207 @@
+#!/usr/bin/env ucode
+'use strict';
+
+// 猫棒管理独立控制台后端。
+// 由独立的 uhttpd 实例 (catstick-web) 通过 /cgi-bin/api 暴露。
+// 认证与 cfpick 控制台一致：独立账号密码 + 会话 cookie + CSRF。
+
+import { stdin, stdout } from 'fs';
+import request from 'luci.http';
+
+const fs = require('fs');
+const uci = require('uci');
+
+const CONFIG = 'catstick';
+const SESSION_FILE = '/tmp/catstick-web.session';
+const STICK_JAR = '/tmp/catstick-stick.jar';
+const STICK_UBUS = '/tmp/catstick-stick.ubus';
+const DEFAULT_TIMEOUT = 3600;
+const MAX_BODY = 256 * 1024;
+
+function shquote(value) {
+	return "'" + replace('' + value, "'", "'\\''") + "'";
+}
+
+// ucode's json() only parses; it cannot serialize. Build JSON by hand for
+// the few small payloads we send to the stick.
+function json_str(s) {
+	s = '' + s;
+	s = replace(s, '\\', '\\\\');
+	s = replace(s, '"', '\\"');
+	s = replace(s, '\n', '\\n');
+	s = replace(s, '\r', '\\r');
+	s = replace(s, '\t', '\\t');
+	return '"' + s + '"';
+}
+
+function json_value(v) {
+	if (v == null)
+		return 'null';
+
+	let t = type(v);
+
+	if (t == 'int' || t == 'double')
+		return '' + v;
+
+	if (t == 'bool')
+		return v ? 'true' : 'false';
+
+	if (t == 'array') {
+		let parts = [];
+
+		for (let i = 0; i < length(v); i++)
+			push(parts, json_value(v[i]));
+
+		return '[' + join(',', parts) + ']';
+	}
+
+	if (t == 'object') {
+		let parts = [];
+
+		for (let k in v)
+			push(parts, json_str(k) + ':' + json_value(v[k]));
+
+		return '{' + join(',', parts) + '}';
+	}
+
+	return json_str(v);
+}
+
+function random_token() {
+	let token = replace(trim(fs.readfile('/proc/sys/kernel/random/uuid') || ''), /-/g, '');
+
+	return token || sprintf('%d-%d', time(), int(fs.readfile('/proc/uptime') || '0'));
+}
+
+// ── stick config / http helpers ──────────────────────────────────────────
+
+function stick_cfg() {
+	let cur = uci.cursor();
+	cur.load(CONFIG);
+
+	return {
+		host: cur.get(CONFIG, 'global', 'stick_host') || '192.168.11.1',
+		port: int(cur.get(CONFIG, 'global', 'stick_port')) || 443,
+		user: cur.get(CONFIG, 'global', 'stick_user') || 'root',
+		password: cur.get(CONFIG, 'global', 'stick_password') || '',
+		timeout: int(cur.get(CONFIG, 'global', 'stick_timeout')) || 8
+	};
+}
+
+function stick_base() {
+	let cfg = stick_cfg();
+	return 'https://' + cfg.host + ':' + cfg.port;
+}
+
+function stick_timeout() {
+	return stick_cfg().timeout;
+}
+
+// Run curl. Body goes to a temp file; stdout carries only the http code.
+function curl(args, body_tmp) {
+	let cmd = 'curl -k -sS --connect-timeout 4 -m ' + stick_timeout() + ' ' + args;
+
+	let p = fs.popen(cmd, 'r');
+
+	if (!p)
+		return { code: -1, out: '' };
+
+	let out = p.read('all') || '';
+
+	return { code: p.close(), out: out };
+}
+
+// HTTP call to the stick. Returns { http, body }.
+function stick_http(method, path, body, content_type) {
+	let cfg = stick_cfg();
+	let tmp = '/tmp/catstick-http-' + replace(random_token(), /-/g, '') + '.out';
+	let args = '-o ' + shquote(tmp) + ' -w %{http_code}'
+		+ ' -c ' + shquote(STICK_JAR) + ' -b ' + shquote(STICK_JAR)
+		+ ' -X ' + method
+		+ ' ' + shquote(stick_base() + path);
+
+	if (body != null)
+		args += ' -H ' + shquote('Content-Type: ' + (content_type || 'application/x-www-form-urlencoded'))
+			+ ' --data-binary ' + shquote(body);
+
+	let res = curl(args);
+	let http = int(trim(res.out)) || 0;
+	let out = fs.readfile(tmp) || '';
+
+	try { fs.unlink(tmp); } catch (e) {}
+
+	return { http: http, body: out, curl: res.code };
+}
+
+function stick_web_login(force) {
+	if (!force && fs.stat(STICK_JAR))
+		return true;
+
+	let cfg = stick_cfg();
+
+	if (!cfg.password)
+		die('尚未配置猫棒密码（LuCI → 服务 → 猫棒管理 → 设置）');
+
+	try { fs.unlink(STICK_JAR); } catch (e) {}
+
+	let args = '-o /dev/null -w %{http_code}'
+		+ ' -c ' + shquote(STICK_JAR)
+		+ ' -X POST'
+		+ ' --data-urlencode ' + shquote('luci_username=' + cfg.user)
+		+ ' --data-urlencode ' + shquote('luci_password=' + cfg.password)
+		+ ' ' + shquote(stick_base() + '/cgi-bin/luci/');
+
+	let res = curl(args);
+	let http = int(trim(res.out)) || 0;
+
+	if (res.code != 0 || http == 0)
+		die('猫棒不可达（' + stick_base() + '）');
+
+	if (!fs.stat(STICK_JAR))
+		die('猫棒登录失败：未获得会话（HTTP ' + http + '）');
+
+	return true;
+}
+
+function stick_ubus_token() {
+	let raw = fs.readfile(STICK_UBUS);
+
+	if (raw) {
+		let lines = split(trim(raw), '\n');
+
+		if (length(lines) >= 2 && int(lines[1]) > time())
+			return lines[0];
+	}
+
+	let cfg = stick_cfg();
+
+	if (!cfg.password)
+		return null;
+
+	let body = '{"jsonrpc":"2.0","id":1,"method":"call","params":["00000000000000000000000000000000","session","login",{"username":'
+		+ json_str(cfg.user) + ',"password":' + json_str(cfg.password) + '}]}';
+
+	let resp = stick_http('POST', '/ubus', body, 'application/json');
+	let token = null;
+
+	try {
+		let parsed = json(resp.body);
+		token = parsed && parsed.result && parsed.result[1] && parsed.result[1].ubus_rpc_session;
+	}
+	catch (e) {}
+
+	if (!token)
+		return null;
+
+	let fd = fs.open(STICK_UBUS, 'w');
+
+	if (fd) {
+		fd.write(token + '\n' + (time() + 240) + '\n');
+		fd.close();
+	}
+
+	return token;
+}
+
+function stick_forget_cache() {
+	try { fs.unlink(STICK_UBUS); } catch (e) {}
+	try { fs.unlink(STICK_JAR); } catch (e) {}
+}
+
+// ubus JSON-RPC call on the stick; caches the session token, retries once on expiry.
+function stick_ubus(object, method, args, retry) {
+	let token = stick_ubus_token();
+
+	if (!token)
+		die('无法登录猫棒 ubus（请检查设置中的猫棒密码）');
+
+	let body = '{"jsonrpc":"2.0","id":1,"method":"call","params":["'
+		+ token + '","' + object + '","' + method + '",'
+		+ json_value(args || {}) + ']}';
+
+	let resp = stick_http('POST', '/ubus', body, 'application/json');
+	let parsed = null;
+
+	try { parsed = json(resp.body); } catch (e) {}
+
+	let denied = !parsed
+		|| (parsed.error != null)
+		|| (parsed.result && parsed.result[0] != 0);
+
+	if (denied && retry !== false) {
+		stick_forget_cache();
+		return stick_ubus(object, method, args, false);
+	}
+
+	if (!parsed)
+		die('猫棒 ubus 响应解析失败');
+	if (parsed.error)
+		die('猫棒 ubus 错误: ' + (parsed.error.message || parsed.error.code));
+
+	return parsed.result || [];
+}
+
+function stick_fetch_page(path) {
+	stick_web_login(false);
+
+	let res = stick_http('GET', path, null);
+
+	if (res.http == 403 || res.http == 302 || res.http == 0) {
+		stick_web_login(true);
+		res = stick_http('GET', path, null);
+	}
+
+	if (res.http != 200)
+		die('猫棒页面返回 HTTP ' + res.http + '：' + path);
+
+	return res.body;
+}
+
+// ── parsing helpers ──────────────────────────────────────────────────────
+
+function parse_kv(text) {
+	let out = {};
+	let lines = split(text, '\n');
+
+	for (let i = 0; i < length(lines); i++) {
+		let m = match(lines[i], /^[ \t]*([^:]{2,64})[ \t]*:[ \t]*(.*)$/);
+
+		if (!m)
+			continue;
+
+		let key = trim(m[1]);
+		let val = trim(m[2]);
+
+		if (key == '' || key == 'Page' || val == '')
+			continue;
+
+		out[key] = val;
+	}
+
+	return out;
+}
+
+function first_float(s) {
+	let m = match('' + (s || ''), /-?[0-9]+(\.[0-9]+)?/);
+
+	return m ? +m[0] : null;
+}
+
+function tail_lines(text, count) {
+	let lines = split(text, '\n');
+	let start = length(lines) - count;
+	let out = [];
+
+	if (start < 0)
+		start = 0;
+
+	for (let i = start; i < length(lines); i++)
+		push(out, lines[i]);
+
+	return join('\n', out);
+}
+
+function pon_endpoint(name) {
+	return stick_fetch_page('/cgi-bin/luci/admin/8311/pontop/' + name);
+}
+
+function collect_overview() {
+	let data = {};
+
+	let board = stick_ubus('system', 'board', {});
+	data.board = (board && board[1]) ? board[1] : {};
+
+	let info = stick_ubus('system', 'info', {});
+	data.info = (info && info[1]) ? info[1] : {};
+
+	data.pon = parse_kv(pon_endpoint('status'));
+
+	let optical_raw = parse_kv(pon_endpoint('optical'));
+	data.optical = {
+		raw: optical_raw,
+		temperature_c: first_float(optical_raw['Optical transceiver temperature']),
+		voltage_v: first_float(optical_raw['Transceiver supply voltage']),
+		bias_ma: first_float(optical_raw['Transmit bias current']),
+		tx_dbm: first_float(optical_raw['Transmit power']),
+		rx_dbm: first_float(optical_raw['Receive power']),
+		rx_status: optical_raw['Receiver status'] || '',
+		tx_status: optical_raw['Transmitter status'] || ''
+	};
+
+	let sfp = parse_kv(pon_endpoint('optical_info'));
+	data.sfp = {
+		raw: sfp,
+		vendor: sfp['Vendor name'] || '',
+		part: sfp['Part number'] || '',
+		serial: sfp['Serial number'] || '',
+		date: sfp['Date code'] || '',
+		wavelength: sfp['Wavelength'] || '',
+		revision: sfp['Revision'] || ''
+	};
+
+	data.cap = parse_kv(pon_endpoint('cap'));
+
+	let fec = parse_kv(pon_endpoint('fec'));
+	data.fec = {
+		raw: fec,
+		bip: first_float(fec['BIP errors']),
+		total: first_float(fec['Total FEC codewords']),
+		corrected: first_float(fec['Corrected FEC codewords']),
+		uncorrected: first_float(fec['Uncorrected FEC codewords']),
+		errored_seconds: first_float(fec['FEC errored seconds'])
+	};
+
+	let alarms_txt = pon_endpoint('alarms');
+	let alarms = [];
+	let alarm_lines = split(alarms_txt, '\n');
+
+	for (let i = 0; i < length(alarm_lines); i++) {
+		let l = trim(alarm_lines[i]);
+
+		if (l == '' || index(l, 'Page:') == 0 || index(l, 'Alarm type') == 0)
+			continue;
+
+		push(alarms, l);
+	}
+
+	data.alarms = alarms;
+	data.fetched = time();
+
+	return data;
+}
+
+const RAW_WHITELIST = {
+	'status': 1, 'cap': 1, 'optical': 1, 'optical_info': 1, 'alarms': 1,
+	'fec': 1, 'gem': 1, 'gem_stats': 1, 'gem_ds': 1, 'gem_us': 1,
+	'eth_ds': 1, 'eth_us': 1, 'gtc': 1, 'power_save': 1, 'psm': 1,
+	'alloc_stats': 1, 'ploam_ds': 1, 'ploam_us': 1,
+	'cqm': 1, 'cqm_map': 1, 'datapath_ports': 1, 'datapath_qos': 1,
+	'pp4_buffers': 1, 'pp4_pps': 1, 'pp4_stats': 1, 'pp4_tree': 1,
+	'pp4_qstats': 1, 'debug_burst': 1, 'vlans/extvlans': 1
+};
+
+// ── 8311 原生配置页(读取/保存) ─────────────────────────────────────────
+
+const CONFIG_TABS = [
+	['pon', 'PON'],
+	['isp', 'VLAN / ISP'],
+	['device', '设备'],
+	['sfp', 'SFP'],
+	['manage', '管理']
+];
+
+// 中文标签;键与固件字段名一致。未命中的字段回退固件自带的英文 label。
+const CONFIG_LABELS = {
+	gpon_sn: 'PON 序列号 (ONT ID)',
+	vendor_id: '厂商 ID',
+	equipment_id: '设备 ID',
+	hw_ver: '硬件版本',
+	cp_hw_ver_sync: '同步 Circuit Pack 版本',
+	sw_verA: '软件版本 A',
+	sw_verB: '软件版本 B',
+	fw_match_b64: '固件版本匹配(正则)',
+	fw_match_num: '固件匹配序号',
+	override_active: '覆盖 active 固件银行',
+	override_commit: '覆盖 committed 固件银行',
+	pon_mode: 'PON 模式',
+	omcc_version: 'OMCC 版本',
+	iop_mask: 'OMCI 互操作性掩码',
+	reg_id_str: '注册 ID',
+	loid: 'LOID (ONU ID)',
+	lpwd: 'LOID 密码',
+	mib_file: 'MIB 文件',
+	pon_slot: 'PON 槽位',
+	iphost_mac: 'IP Host MAC 地址',
+	iphost_hostname: 'IP Host 主机名',
+	iphost_domain: 'IP Host 域名',
+	fix_vlans: '固定 VLAN (Fix VLANs)',
+	uvlan: '默认 PVID',
+	forceuvlan: '强制创建默认 PVID',
+	forcemerule: '强制 ME 规则',
+	mvlansource: '下行组播 VLAN',
+	multicast_vlan: '下行组播 VLAN Translation',
+	vlan_trans_rules: 'VLAN 转换/绑定规则',
+	vlandebug: 'VLAN 脚本日志',
+	igmp_version: 'IGMP 版本',
+	force_me309: '强制 ME 309',
+	lang: '界面语言',
+	bootdelay: '启动延时',
+	console_en: '串口控制台',
+	uart_select: '早期串口控制台',
+	dying_gasp_en: 'Dying Gasp',
+	rx_los: 'RX LOS 光丢失检测',
+	root_pwhash: 'root 密码哈希',
+	ethtool_speed: 'Ethtool 速率设置',
+	failsafe_delay: '故障安全延迟 (omcid 启动延迟)',
+	hostname: '系统主机名',
+	timezone: '时区',
+	ntp_servers: 'NTP 服务器',
+	persist_root: '持久化 RootFS',
+	sfp_vendor: 'SFP 厂商名',
+	sfp_oui: 'SFP 厂商 OUI',
+	sfp_partno: 'SFP 料号',
+	sfp_rev: 'SFP 版本',
+	sfp_serial: 'SFP 序列号',
+	sfp_date: 'SFP 日期码',
+	sfp_vendordata: 'SFP 厂商私有数据',
+	ipaddr: '管理 IP 地址',
+	netmask: '子网掩码',
+	gateway: '网关',
+	dns_server: 'DNS 服务器',
+	pingd: 'Ping 守护进程',
+	ping_ip: 'Ping 目标 IP',
+	lct_mac: 'LCT 管理口 MAC',
+	reverse_arp: '反向 ARP 监控',
+	https_redirect: 'HTTP 跳转 HTTPS'
+};
+
+// 修改这些字段可能导致 OLT 重新认证/注册,前端会强确认
+const IDENTITY_FIELDS = {
+	gpon_sn: 1, vendor_id: 1, equipment_id: 1,
+	sw_verA: 1, sw_verB: 1, fw_match_b64: 1, fw_match_num: 1,
+	override_active: 1, override_commit: 1, omcc_version: 1, iop_mask: 1,
+	reg_id_str: 1, reg_id_hex: 1, loid: 1, lpwd: 1,
+	mib_file: 1, pon_slot: 1, pon_mode: 1, iphost_mac: 1
+};
+
+function html_unescape(s) {
+	s = replace(s, '&lt;', '<');
+	s = replace(s, '&gt;', '>');
+	s = replace(s, '&quot;', '"');
+	s = replace(s, '&#39;', "'");
+	s = replace(s, '&nbsp;', ' ');
+	s = replace(s, '&amp;', '&');
+	return s;
+}
+
+function strip_tags(s) {
+	let out = '';
+	let depth = 0;
+
+	for (let i = 0; i < length(s); i++) {
+		let c = substr(s, i, 1);
+
+		if (c == '<') {
+			depth++;
+			continue;
+		}
+
+		if (c == '>') {
+			depth--;
+			continue;
+		}
+
+		if (depth <= 0)
+			out += c;
+	}
+
+	return html_unescape(trim(out));
+}
+
+function parse_attrs(tag) {
+	let attrs = {};
+	let rest = tag;
+
+	for (let guard = 0; guard < 100; guard++) {
+		let m = match(rest, /([A-Za-z_][A-Za-z0-9_.-]*)="([^"]*)"/);
+
+		if (!m)
+			break;
+
+		attrs[m[1]] = m[2];
+		rest = substr(rest, index(rest, m[0]) + length(m[0]));
+	}
+
+	return attrs;
+}
+
+// ucode's index() has no offset argument; search within a substring instead.
+function index_from(haystack, needle, from) {
+	if (from == null || from < 0)
+		from = 0;
+
+	let i = index(substr(haystack, from), needle);
+
+	return (i < 0) ? -1 : from + i;
+}
+
+// Find all occurrences of a marker, returning their absolute offsets.
+function find_all(haystack, needle) {
+	let out = [];
+	let rest = haystack;
+	let base = 0;
+	let n = length(needle);
+
+	for (;;) {
+		let i = index(rest, needle);
+
+		if (i < 0)
+			break;
+
+		push(out, base + i);
+		base += i + n;
+		rest = substr(rest, i + n);
+	}
+
+	return out;
+}
+
+
+function parse_select(block) {
+	let options = [];
+	let current = '';
+	let rest = block;
+
+	for (let guard = 0; guard < 500; guard++) {
+		let m = match(rest, /<option([^>]*)>([^<]*)<\/option>/);
+
+		if (!m)
+			break;
+
+		let attrs = parse_attrs(m[1]);
+		let value = (attrs['value'] != null) ? attrs['value'] : strip_tags(m[2]);
+
+		value = html_unescape(value);
+		let selected = index(m[1], 'selected') >= 0;
+
+		push(options, { value: value, label: strip_tags(m[2]), selected: selected });
+
+		if (selected)
+			current = value;
+
+		rest = substr(rest, index(rest, m[0]) + length(m[0]));
+	}
+
+	return { options: options, value: current };
+}
+
+// Parse the 8311 Configuration page into a field list.
+function parse_config_page(html_text) {
+	// Tab markers in order of appearance.
+	let tab_marks = [];
+
+	let tab_hits = find_all(html_text, '<div id="container.system.poncfg.');
+
+	for (let t = 0; t < length(tab_hits); t++) {
+		let p = tab_hits[t];
+		let end = index_from(html_text, '>', p);
+
+		if (end < 0)
+			continue;
+
+		let m = match(substr(html_text, p, end - p), /poncfg\.([A-Za-z0-9_]+)/);
+
+		if (m)
+			push(tab_marks, { pos: p, tab: m[1] });
+	}
+
+	// Field anchors: '<div class="cbi-value"' or '<div class="cbi-value ' (depends-item).
+	let anchor_pos = [];
+
+	let anchor_hits = find_all(html_text, '<div class="cbi-value');
+
+	for (let t = 0; t < length(anchor_hits); t++) {
+		let p = anchor_hits[t];
+		let c = substr(html_text, p + 21, 1);
+
+		// exclude cbi-value-field / cbi-value-title / cbi-value-error / cbi-value-description
+		if (c == '"' || c == ' ')
+			push(anchor_pos, p);
+	}
+
+	let fields = [];
+
+	for (let i = 0; i < length(anchor_pos); i++) {
+		let start = anchor_pos[i];
+		let stop = (i + 1 < length(anchor_pos)) ? anchor_pos[i + 1] : length(html_text);
+		let chunk = substr(html_text, start, stop - start);
+		let open_end = index(chunk, '>');
+		let open_tag = substr(chunk, 0, open_end + 1);
+		let attrs = parse_attrs(open_tag);
+		let key = attrs['data-name'];
+
+		if (!key)
+			continue;
+
+		let tab = 'pon';
+		for (let j = 0; j < length(tab_marks); j++)
+			if (tab_marks[j].pos <= start)
+				tab = tab_marks[j].tab;
+
+		let lm = match(chunk, /<label class="cbi-value-title"[^>]*>([^<]*)<\/label>/);
+		let en_label = lm ? html_unescape(trim(lm[1])) : key;
+		let dm = match(chunk, /<div class="cbi-value-description">([^<]*)/);
+		let desc = dm ? html_unescape(trim(dm[1])) : '';
+
+		let field = {
+			key: key,
+			tab: tab,
+			label: CONFIG_LABELS[key] || en_label,
+			label_en: en_label,
+			desc: desc,
+			depends: attrs['data-depends-id'] ? { id: attrs['data-depends-id'], values: split(attrs['data-depends-value'] || '', ',') } : null,
+			identity: IDENTITY_FIELDS[key] ? true : false
+		};
+
+		let is_select = index(chunk, '<select') >= 0;
+
+		if (is_select) {
+			let sel_start = index(chunk, '<select');
+			let sel_end = index_from(chunk, '</select>', sel_start);
+			let sel = parse_select(substr(chunk, sel_start, sel_end - sel_start));
+
+			field.type = 'select';
+			field.options = sel.options;
+			field.value = sel.value;
+		}
+		else {
+			let in_pos = index(chunk, '<input');
+
+			if (in_pos < 0)
+				continue;
+
+			let in_end = index_from(chunk, '>', in_pos);
+			let in_tag = substr(chunk, in_pos, in_end - in_pos + 1);
+			let ia = parse_attrs(in_tag);
+
+			if (ia['type'] == 'checkbox') {
+				field.type = 'checkbox';
+				field.value = index(in_tag, 'checked') >= 0 ? '1' : '0';
+			}
+			else {
+				field.type = (ia['type'] == 'number') ? 'number' : 'text';
+				field.value = (ia['value'] != null) ? html_unescape(ia['value']) : '';
+
+				if (ia['maxlength'] != null) field.maxlength = int(ia['maxlength']) || null;
+				if (ia['pattern'] != null) field.pattern = ia['pattern'];
+				if (ia['min'] != null) field.min = ia['min'];
+				if (ia['max'] != null) field.max = ia['max'];
+			}
+		}
+
+		push(fields, field);
+	}
+
+	return fields;
+}
+
+function config_get() {
+	let html_text = stick_fetch_page('/cgi-bin/luci/admin/8311');
+	let fields = parse_config_page(html_text);
+
+	let tabs = [];
+
+	for (let i = 0; i < length(CONFIG_TABS); i++)
+		push(tabs, { id: CONFIG_TABS[i][0], label: CONFIG_TABS[i][1] });
+
+	return {
+		tabs: tabs,
+		fields: fields
+	};
+}
+
+// POST a form to the stick with one auth retry. Returns the HTTP status.
+function stick_post_form(path, entries) {
+	let args = '-o /dev/null -w %{http_code}'
+		+ ' -c ' + shquote(STICK_JAR) + ' -b ' + shquote(STICK_JAR)
+		+ ' -X POST';
+
+	for (let i = 0; i < length(entries); i++)
+		args += ' --data-urlencode ' + shquote(entries[i][0] + '=' + entries[i][1]);
+
+	args += ' ' + shquote(stick_base() + path);
+
+	stick_web_login(false);
+
+	let res = curl(args);
+	let code = int(trim(res.out)) || 0;
+
+	if (code == 0 || code == 401 || code == 403) {
+		stick_web_login(true);
+		res = curl(args);
+		code = int(trim(res.out)) || 0;
+	}
+
+	return code;
+}
+
+// 8311 /save 端点语义：POST 中缺失的字段会被清成默认值。
+// 拒绝不完整的提交——必须包含配置页当前所有非 checkbox 字段。
+function config_set(values) {
+	let html_text;
+
+	try {
+		html_text = stick_fetch_page('/cgi-bin/luci/admin/8311');
+	}
+	catch (e) {
+		return { saved: false, http: 0, error: '' + e };
+	}
+
+	let schema = parse_config_page(html_text);
+	let missing = [];
+
+	for (let i = 0; i < length(schema); i++) {
+		let f = schema[i];
+
+		if (f.type == 'checkbox')
+			continue;
+
+		if (values[f.key] == null)
+			push(missing, f.key);
+	}
+
+	if (length(missing) > 0)
+		return { saved: false, http: 0, error: '表单不完整，缺少字段: ' + join(',', missing) };
+
+	// Preserve checkbox semantics: unchecked boxes are omitted by the caller,
+	// exactly like a browser submitting the native form.
+	let entries = [];
+
+	for (let k in values) {
+		let v = values[k];
+
+		if (v == null)
+			continue;
+
+		push(entries, [k, '' + v]);
+	}
+
+	let code = stick_post_form('/cgi-bin/luci/admin/8311/save', entries);
+
+	if (code >= 200 && code < 400)
+		return { saved: true, http: code };
+
+	return { saved: false, http: code };
+}
+
+function hook_set(content) {
+	let code = stick_post_form('/cgi-bin/luci/admin/8311/save_hook_script', [['content', content]]);
+
+	if (code >= 200 && code < 400)
+		return { saved: true, http: code };
+
+	return { saved: false, http: code };
+}
+
+
+// ── console session handling ─────────────────────────────────────────────
+
+let input_available = +getenv('CONTENT_LENGTH') || 0;
+let input_consumed = 0;
+
+function read(len) {
+	if (input_consumed >= input_available)
+		return null;
+
+	let want = (len == null || len > 65536) ? 65536 : len;
+
+	want = min(want, input_available - input_consumed);
+
+	let buf = stdin.read(want);
+
+	if (buf == null || length(buf) == 0) {
+		input_consumed = input_available;
+		return null;
+	}
+
+	input_consumed += length(buf);
+	return buf;
+}
+
+function read_body() {
+	let raw = '';
+	let chunk;
+
+	while ((chunk = read(65536)) != null) {
+		raw += chunk;
+
+		if (length(raw) > MAX_BODY)
+			break;
+	}
+
+	return raw;
+}
+
+function body_json() {
+	let raw = read_body();
+
+	if (raw == '')
+		return {};
+
+	try {
+		return json(raw) || {};
+	}
+	catch (e) {
+		return null;
+	}
+}
+
+function sha256(text) {
+	let pipe = fs.popen("printf '%s' " + shquote(text) + ' | sha256sum', 'r');
+	let out = '';
+
+	if (pipe) {
+		out = pipe.read('all') || '';
+		pipe.close();
+	}
+
+	let parts = split(trim(out), ' ');
+
+	return parts[0] || '';
+}
+
+function web_config() {
+	let cur = uci.cursor();
+	let cfg = { user: 'admin', password: '', timeout: DEFAULT_TIMEOUT };
+
+	try {
+		cur.load(CONFIG);
+		cfg.user = cur.get(CONFIG, 'global', 'web_user') || 'admin';
+		cfg.password = cur.get(CONFIG, 'global', 'web_password') || '';
+		cfg.timeout = int(cur.get(CONFIG, 'global', 'web_timeout')) || DEFAULT_TIMEOUT;
+	}
+	catch (e) {}
+
+	return cfg;
+}
+
+function make_password(password, salt) {
+	salt = salt || replace(random_token(), /-/g, '');
+
+	return salt + '$' + sha256(salt + ':' + password);
+}
+
+function verify_password(stored, password) {
+	let parts = split(stored || '', '$');
+
+	if (length(parts) != 2)
+		return false;
+
+	return sha256(parts[0] + ':' + password) == parts[1];
+}
+
+function session_save(user, timeout) {
+	let token = random_token();
+	let csrf = random_token();
+	let data = token + '\n' + user + '\n' + (time() + timeout) + '\n' + csrf + '\n';
+	let fd = fs.open(SESSION_FILE, 'w');
+
+	if (fd) {
+		fd.write(data);
+		fd.close();
+	}
+
+	try { fs.chmod(SESSION_FILE, 0600); } catch (e) { system('chmod 600 ' + shquote(SESSION_FILE)); }
+
+	return { token: token, csrf: csrf };
+}
+
+function session_load(req) {
+	let token = req.getcookie('catstick_session');
+
+	if (!token)
+		return null;
+
+	let lines = split(trim(fs.readfile(SESSION_FILE) || ''), '\n');
+
+	if (length(lines) < 3)
+		return null;
+
+	if (lines[0] != token || int(lines[2]) <= time())
+		return null;
+
+	return { user: lines[1] || '', csrf: lines[3] || '' };
+}
+
+function session_clear() {
+	try { fs.unlink(SESSION_FILE); } catch (e) {}
+}
+
+function set_session_cookie(req, token, timeout) {
+	req.header('Set-Cookie', sprintf(
+		'catstick_session=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=%d',
+		token, timeout));
+}
+
+function clear_session_cookie(req) {
+	req.header('Set-Cookie',
+		'catstick_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0');
+}
+
+function check_csrf(req, session) {
+	let supplied = req.message.params.csrf || '';
+
+	return !!(session && session.csrf && supplied && supplied == session.csrf);
+}
+
+function send(req, payload, status) {
+	if (status) {
+		let code = int(substr(status, 0, 3));
+		let message = trim(substr(status, 3));
+		req.status(code, message || 'OK');
+	}
+
+	req.header('Content-Type', 'application/json; charset=utf-8');
+	req.header('Cache-Control', 'no-store');
+	req.header('Referrer-Policy', 'no-referrer');
+	req.header('Content-Security-Policy',
+		"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:");
+	req.write_json(payload);
+}
+
+function ok(data) {
+	return { ok: true, data: data, ts: time() };
+}
+
+function fail(message) {
+	return { ok: false, error: '' + message, ts: time() };
+}
+
+function stick_log(kind) {
+	let cmd_path = kind == 'dmesg' ? '/bin/dmesg' : '/sbin/logread';
+	let params = kind == 'dmesg' ? ['-r'] : ['-e', '^'];
+	let res = stick_ubus('file', 'exec', { command: cmd_path, params: params });
+	let out = (res && res[1] && res[1].stdout) || '';
+
+	return tail_lines(out, 400);
+}
+
+// 控制台默认开放访问（LAN 内免登录）；仅当在 UCI 中手动设置了
+// catstick.global.web_password 时才启用登录校验（应急/加固用）。
+function dispatch(req) {
+	let action = req.message.params.action || 'hello';
+	let method = req.getenv('REQUEST_METHOD') || 'GET';
+	let cfg = web_config();
+	let open_access = (cfg.password == '');
+	let session = session_load(req);
+	let user = session ? session.user : (open_access ? (cfg.user || 'admin') : null);
+
+	if (action == 'hello') {
+		send(req, ok({
+			open: open_access,
+			setup: false,
+			authenticated: open_access || session != null,
+			user: user || '',
+			csrf: session ? session.csrf : '',
+			host: stick_cfg().host
+		}));
+		return;
+	}
+
+	if (action == 'login' && method == 'POST') {
+		if (open_access) {
+			send(req, ok({ user: cfg.user || 'admin', csrf: '' }));
+			return;
+		}
+
+		let body = body_json() || {};
+		let supplied = '' + (body.user || '');
+		let password = '' + (body.password || '');
+
+		if (supplied != cfg.user || !verify_password(cfg.password, password)) {
+			system('sleep 1');
+			send(req, fail('用户名或密码错误'), '401 Unauthorized');
+			return;
+		}
+
+		let saved = session_save(cfg.user, cfg.timeout);
+		set_session_cookie(req, saved.token, cfg.timeout);
+		send(req, ok({ user: cfg.user, csrf: saved.csrf }));
+		return;
+	}
+
+	if (action == 'setup' && method == 'POST') {
+		send(req, fail('控制台当前未启用认证'), '403 Forbidden');
+		return;
+	}
+
+	if (action == 'logout') {
+		session_clear();
+		clear_session_cookie(req);
+		send(req, ok({}));
+		return;
+	}
+
+	if (!user && !open_access) {
+		send(req, fail('未登录或会话已过期'), '401 Unauthorized');
+		return;
+	}
+
+	if (!open_access && method == 'POST' && !check_csrf(req, session)) {
+		send(req, fail('请求校验失败，请刷新页面后重试'), '403 Forbidden');
+		return;
+	}
+
+	if (action == 'overview') {
+		try {
+			let data = collect_overview();
+			data.configured = true;
+			data.host = stick_cfg().host;
+			send(req, ok(data));
+		}
+		catch (e) {
+			send(req, ok({ configured: stick_cfg().password != '', reachable: false,
+				host: stick_cfg().host, error: '' + e }));
+		}
+
+		return;
+	}
+
+	if (action == 'raw') {
+		let target = '' + (req.message.params.target || '');
+
+		if (!RAW_WHITELIST[target]) {
+			send(req, fail('不支持的视图'), '400 Bad Request');
+			return;
+		}
+
+		try {
+			let path = (target == 'vlans/extvlans')
+				? '/cgi-bin/luci/admin/8311/vlans/extvlans'
+				: '/cgi-bin/luci/admin/8311/pontop/' + target;
+			send(req, ok({ target: target, text: stick_fetch_page(path) }));
+		}
+		catch (e) {
+			send(req, fail('' + e));
+		}
+
+		return;
+	}
+
+	if (action == 'config_get') {
+		try {
+			send(req, ok(config_get()));
+		}
+		catch (e) {
+			send(req, fail('' + e));
+		}
+
+		return;
+	}
+
+	if (action == 'config_set' && method == 'POST') {
+		let body = body_json() || {};
+		let values = body.values || {};
+
+		if (type(values) != 'object') {
+			send(req, fail('参数格式错误'), '400 Bad Request');
+			return;
+		}
+
+		try {
+			let result = config_set(values);
+
+			if (result.saved)
+				send(req, ok(result));
+			else
+				send(req, fail(result.error || ('猫棒保存失败 (HTTP ' + result.http + ')')));
+		}
+		catch (e) {
+			send(req, fail('' + e));
+		}
+
+		return;
+	}
+
+	if (action == 'hook_get') {
+		try {
+			send(req, ok({ text: stick_fetch_page('/cgi-bin/luci/admin/8311/get_hook_script') }));
+		}
+		catch (e) {
+			send(req, fail('' + e));
+		}
+
+		return;
+	}
+
+	if (action == 'hook_set' && method == 'POST') {
+		let body = body_json() || {};
+
+		try {
+			let result = hook_set('' + (body.content || ''));
+
+			if (result.saved)
+				send(req, ok(result));
+			else
+				send(req, fail(result.error || ('猫棒保存失败 (HTTP ' + result.http + ')')));
+		}
+		catch (e) {
+			send(req, fail('' + e));
+		}
+
+		return;
+	}
+
+	if (action == 'logs') {
+		let which = '' + (req.message.params.log || 'logread');
+
+		if (which != 'logread' && which != 'dmesg') {
+			send(req, fail('未知日志类型'), '400 Bad Request');
+			return;
+		}
+
+		try {
+			send(req, ok({ log: which, text: stick_log(which) }));
+		}
+		catch (e) {
+			send(req, fail('' + e));
+		}
+
+		return;
+	}
+
+	if (action == 'reboot' && method == 'POST') {
+		try {
+			stick_ubus('file', 'exec', { command: '/sbin/reboot', params: [] });
+			stick_forget_cache();
+			send(req, ok({ message: '猫棒正在重启' }));
+		}
+		catch (e) {
+			send(req, fail('' + e));
+		}
+
+		return;
+	}
+
+	if (action == 'password' && method == 'POST') {
+		let body = body_json() || {};
+		let current = '' + (body.current || '');
+		let next = '' + (body.next || '');
+
+		if (!verify_password(cfg.password, current)) {
+			send(req, fail('当前密码不正确'), '403 Forbidden');
+			return;
+		}
+
+		if (length(next) < 6) {
+			send(req, fail('新密码至少 6 位'), '400 Bad Request');
+			return;
+		}
+
+		let cur = uci.cursor();
+		cur.load(CONFIG);
+		cur.set(CONFIG, 'global', 'web_password', make_password(next));
+		cur.commit(CONFIG);
+		session_clear();
+		clear_session_cookie(req);
+		send(req, ok({ message: '密码已更新，请重新登录' }));
+		return;
+	}
+
+	send(req, fail('未知操作'), '404 Not Found');
+}
+
+function write(data) {
+	return stdout.write(data);
+}
+
+let req = request(getenv(), read, write);
+
+try {
+	dispatch(req);
+}
+catch (e) {
+	send(req, fail('' + e), '500 Internal Server Error');
+}
+
+req.close();

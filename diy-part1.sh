@@ -87,3 +87,16 @@ fi
 # 仓里 Makefile include 的是 feeds/luci/luci.mk,必须放在 package/ 下让 make
 # defconfig 扫到;依赖 +curl 由 defconfig 自动拉。
 git clone https://github.com/urbanescavenger/luci-app-passwall-speedtest.git package/luci-app-passwall-speedtest
+
+# luci-app-catstick: 猫棒(8311 GPON SFP, PRX126)管理 —— MortOP 自带包,源码就在
+# 本仓库 luci-app-catstick/ 目录(成熟后再独立成仓库)。直接拷进 package/ 即可,
+# 依赖 +curl 由 defconfig 自动拉。
+MORT_ROOT="${GITHUB_WORKSPACE:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
+if [ -d "$MORT_ROOT/luci-app-catstick" ]; then
+    rm -rf package/luci-app-catstick
+    cp -a "$MORT_ROOT/luci-app-catstick" package/luci-app-catstick
+    echo "luci-app-catstick: copied from $MORT_ROOT"
+else
+    echo "ERROR: luci-app-catstick not found in $MORT_ROOT" >&2
+    exit 1
+fi

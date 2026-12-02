@@ -1,0 +1,31 @@
+{
+	"admin/services/catstick": {
+		"title": "猫棒管理",
+		"order": 98,
+		"action": {
+			"type": "firstchild"
+		},
+		"depends": {
+			"acl": [ "luci-app-catstick" ],
+			"uci": { "catstick": true }
+		}
+	},
+
+	"admin/services/catstick/console": {
+		"title": "控制台",
+		"order": 1,
+		"action": {
+			"type": "view",
+			"path": "catstick/console"
+		}
+	},
+
+	"admin/services/catstick/settings": {
+		"title": "设置",
+		"order": 2,
+		"action": {
+			"type": "view",
+			"path": "catstick/settings"
+		}
+	}
+}

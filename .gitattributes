@@ -1,5 +1,9 @@
+# Shell/ucode/CGI files must stay LF; CRLF breaks shebang parsing on target.
 *.sh text eol=lf
-files/** text eol=lf
-files/usr/bin/caddy binary
 *.yml text eol=lf
 .config text eol=lf
+files/** text eol=lf
+files/usr/bin/caddy binary
+luci-app-catstick/** text eol=lf
+diy-part1.sh text eol=lf
+diy-part2.sh text eol=lf

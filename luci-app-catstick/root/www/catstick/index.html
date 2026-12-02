@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>猫棒管理控制台</title>
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="stylesheet" href="style.css?v=1.0.0">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="logo">猫</div>
+    <div>
+      <h1>猫棒管理</h1>
+      <p id="subtitle">8311 GPON SFP · 192.168.11.1</p>
+    </div>
+  </div>
+  <div class="statusline">
+    <span id="stick-dot" class="dot idle"></span>
+    <span id="stick-text">连接中…</span>
+  </div>
+  <div class="actions">
+    <button id="btn-refresh" class="btn small" type="button">刷新</button>
+    <button id="btn-logout" class="btn small ghost" type="button">退出</button>
+  </div>
+</header>
+
+<main id="app" hidden>
+  <nav class="tabs" id="tabs">
+    <button type="button" class="tab active" data-tab="overview">概览</button>
+    <button type="button" class="tab" data-tab="optical">光模块</button>
+    <button type="button" class="tab" data-tab="pon">PON 状态</button>
+    <button type="button" class="tab" data-tab="config">配置</button>
+    <button type="button" class="tab" data-tab="logs">日志</button>
+    <button type="button" class="tab" data-tab="actions">操作</button>
+  </nav>
+
+  <section class="tabpanel" id="tab-overview">
+    <div id="offline-banner" class="banner" hidden>
+      <strong>猫棒不可达</strong>
+      <span id="offline-detail"></span>
+    </div>
+    <div class="grid">
+      <div class="card span2" id="card-power">
+        <div class="card-title">接收光功率</div>
+        <div class="rx-wrap">
+          <div class="rx-value"><span id="rx-value">--</span><small> dBm</small></div>
+          <div class="rx-meta">
+            <div class="kv"><span>发送功率</span><b id="tx-power">-- dBm</b></div>
+            <div class="kv"><span>偏置电流</span><b id="bias">-- mA</b></div>
+            <div class="kv"><span>温度</span><b id="temp">-- ℃</b></div>
+            <div class="kv"><span>电压</span><b id="volt">-- V</b></div>
+          </div>
+        </div>
+        <div class="rx-bar"><div id="rx-bar-fill"></div></div>
+        <div class="rx-scale"><span>-30</span><span>-27</span><span>-24</span><span>-20</span><span>-10</span></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">PON 状态</div>
+        <div class="kv big"><span>PLOAM</span><b id="ploam" class="mono">--</b></div>
+        <div class="kv"><span>PON FW</span><b id="pon-fw" class="mono">--</b></div>
+        <div class="kv"><span>PON HW</span><b id="pon-hw" class="mono">--</b></div>
+        <div class="kv"><span>SW 版本</span><b id="pon-sw" class="mono">--</b></div>
+        <div class="kv"><span>FEC 上行 / 下行</span><b id="fec-state">--</b></div>
+        <div class="kv"><span>ONU 认证</span><b id="onu-auth">--</b></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">猫棒系统</div>
+        <div class="kv"><span>型号</span><b id="m-model" class="mono">--</b></div>
+        <div class="kv"><span>固件</span><b id="m-fw" class="mono">--</b></div>
+        <div class="kv"><span>主机名</span><b id="m-host" class="mono">--</b></div>
+        <div class="kv"><span>运行时间</span><b id="m-uptime">--</b></div>
+        <div class="kv"><span>负载 (1/5/15m)</span><b id="m-load" class="mono">--</b></div>
+        <div class="kv"><span>内存</span><b id="m-mem">--</b></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">SFP 信息</div>
+        <div class="kv"><span>厂商</span><b id="sfp-vendor" class="mono">--</b></div>
+        <div class="kv"><span>料号</span><b id="sfp-part" class="mono">--</b></div>
+        <div class="kv"><span>序列号</span><b id="sfp-sn" class="mono">--</b></div>
+        <div class="kv"><span>日期码</span><b id="sfp-date" class="mono">--</b></div>
+        <div class="kv"><span>波长</span><b id="sfp-wave">--</b></div>
+      </div>
+
+      <div class="card span2">
+        <div class="card-title">告警 / FEC</div>
+        <div id="alarm-list" class="alarm-list"><div class="muted">加载中…</div></div>
+        <div class="fec-line">
+          <span>FEC 纠正码字 <b id="fec-corrected">--</b></span>
+          <span>未纠正 <b id="fec-uncorrected">--</b></span>
+          <span>BIP 错误 <b id="fec-bip">--</b></span>
+          <span>误码秒 <b id="fec-es">--</b></span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="tabpanel" id="tab-optical" hidden>
+    <div class="two-col">
+      <div class="card"><div class="card-title">光模块诊断（实时）</div><div id="optical-table" class="table"></div></div>
+      <div class="card"><div class="card-title">SFP 详细信息</div><div id="sfp-table" class="table"></div></div>
+    </div>
+  </section>
+
+  <section class="tabpanel" id="tab-pon" hidden>
+    <div class="two-col">
+      <div class="card"><div class="card-title">PON 能力 / 注册</div><div id="cap-table" class="table"></div></div>
+      <div class="card"><div class="card-title">PON / FEC 详情</div><div id="pon-table" class="table"></div></div>
+    </div>
+    <div class="card">
+      <div class="card-title">原始视图</div>
+      <div class="raw-toolbar">
+        <select id="raw-select"></select>
+        <button id="raw-load" class="btn small" type="button">加载</button>
+      </div>
+      <pre id="raw-output" class="raw">选择一个视图后点击“加载”</pre>
+    </div>
+  </section>
+
+  <section class="tabpanel" id="tab-config" hidden>
+    <div class="cfg-toolbar">
+      <div class="cfg-tabs" id="cfg-tabs"></div>
+      <button id="cfg-reload" class="btn small" type="button">重新读取</button>
+    </div>
+    <div id="cfg-offline" class="banner" hidden>无法从猫棒读取配置。请检查猫棒地址与密码后点「重新读取」。</div>
+    <div id="cfg-fields" class="cfg-fields"></div>
+    <div id="cfg-hook-wrap" hidden>
+      <div class="card">
+        <div class="card-title">PON 初始化 Hook 脚本</div>
+        <p class="muted" style="margin-top:0">8311 固件在 PON 初始化/VLAN 修复时执行的自定义脚本（/ptconf/8311/vlan_fixes_hook.sh）。清空内容并保存表示删除。</p>
+        <textarea id="cfg-hook" class="raw" style="width:100%;min-height:280px" spellcheck="false"></textarea>
+        <div style="margin-top:10px;display:flex;gap:8px">
+          <button id="cfg-hook-save" class="btn primary" type="button">保存脚本</button>
+          <button id="cfg-hook-reload" class="btn" type="button">重新载入</button>
+        </div>
+      </div>
+    </div>
+    <div id="cfg-savebar" class="cfg-savebar" hidden>
+      <span id="cfg-dirty-text"></span>
+      <button id="cfg-discard" class="btn" type="button">放弃修改</button>
+      <button id="cfg-save" class="btn primary" type="button">保存到猫棒</button>
+    </div>
+  </section>
+
+  <section class="tabpanel" id="tab-logs" hidden>
+    <div class="card">
+      <div class="card-title">猫棒日志</div>
+      <div class="log-toolbar">
+        <select id="log-source">
+          <option value="logread">系统日志 (logread)</option>
+          <option value="dmesg">内核日志 (dmesg)</option>
+        </select>
+        <input id="log-filter" type="text" placeholder="过滤关键字…" spellcheck="false">
+        <button id="log-refresh" class="btn small" type="button">刷新</button>
+        <label class="check"><input type="checkbox" id="log-auto"> 自动刷新 (5s)</label>
+      </div>
+      <pre id="log-output" class="raw log">加载中…</pre>
+    </div>
+  </section>
+
+  <section class="tabpanel" id="tab-actions" hidden>
+    <div class="card" style="max-width:640px">
+      <div class="card-title">操作</div>
+      <div class="action-row">
+        <div>
+          <div class="action-title">重启猫棒</div>
+          <div class="action-desc">远程重启 GPON 猫棒。约 30–60 秒后恢复，期间 PPPoE 会短暂掉线。</div>
+        </div>
+        <button id="btn-reboot" class="btn danger" type="button">重启</button>
+      </div>
+      <div class="action-row">
+        <div>
+          <div class="action-title">猫棒原生管理页</div>
+          <div class="action-desc">打开猫棒自带的 LuCI（8311 固件）：改光模块参数、刷固件、改 VLAN 等。</div>
+        </div>
+        <button id="btn-open-stick" class="btn" type="button">打开</button>
+      </div>
+      <div class="action-row">
+        <div>
+          <div class="action-title">控制台设置</div>
+          <div class="action-desc">端口、登录账号、猫棒地址/密码等在 LuCI「服务 → 猫棒管理 → 设置」中修改。</div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="modal" id="auth-modal" hidden>
+  <div class="modal-box">
+    <h2 id="auth-title">登录</h2>
+    <p id="auth-hint" class="muted"></p>
+    <form id="auth-form">
+      <label>用户名<input id="auth-user" type="text" autocomplete="username" required></label>
+      <label>密码<input id="auth-pass" type="password" autocomplete="current-password" required></label>
+      <label id="auth-confirm-row" hidden>确认密码<input id="auth-pass2" type="password" autocomplete="new-password"></label>
+      <div id="auth-error" class="form-error" hidden></div>
+      <button id="auth-submit" class="btn primary block" type="submit">登录</button>
+    </form>
+  </div>
+</div>
+
+<script src="app.js?v=1.0.0"></script>
+</body>
+</html>

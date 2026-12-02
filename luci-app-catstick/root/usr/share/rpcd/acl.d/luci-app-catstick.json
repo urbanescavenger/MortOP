@@ -1,0 +1,16 @@
+{
+	"luci-app-catstick": {
+		"description": "Grant UCI access for luci-app-catstick",
+		"read": {
+			"ubus": {
+				"catstick": [
+					"status", "test"
+				]
+			},
+			"uci": [ "catstick" ]
+		},
+		"write": {
+			"uci": [ "catstick" ]
+		}
+	}
+}

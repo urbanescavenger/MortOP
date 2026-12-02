@@ -1,0 +1,22 @@
+#!/bin/sh
+
+# One-time defaults for the catstick console. Upgrades keep existing values.
+
+[ -f /etc/config/catstick ] || exit 0
+
+set_default() {
+	uci -q get "catstick.global.$1" >/dev/null && return 0
+	uci -q set "catstick.global.$1=$2"
+}
+
+set_default stick_host     '192.168.11.1'
+set_default stick_port     '443'
+set_default stick_user     'root'
+set_default stick_password ''
+set_default stick_timeout  '8'
+set_default web_enabled    '0'
+set_default web_port       '17545'
+set_default web_bind       '0.0.0.0'
+
+uci -q commit catstick
+exit 0

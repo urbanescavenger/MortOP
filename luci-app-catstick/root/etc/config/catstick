@@ -1,0 +1,14 @@
+config global 'global'
+	# 猫棒（8311 固件 GPON SFP 棒）管理地址。MortOP 默认 eth1 上的专用管理口。
+	option stick_host '192.168.11.1'
+	option stick_port '443'
+	option stick_user 'root'
+	# 猫棒的 LuCI/ubus 密码，明文存于此文件（仅 root 可读），在 LuCI 设置页填写。
+	option stick_password ''
+	option stick_timeout '8'
+
+	# 独立控制台（独立 uhttpd 实例）。默认 LAN 内免登录直接访问；
+	# 如需给控制台加登录，用 uci 设置 catstick.global.web_password（哈希）即可恢复登录。
+	option web_enabled '0'
+	option web_port '17545'
+	option web_bind '0.0.0.0'
