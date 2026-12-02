@@ -1,0 +1,64 @@
+#
+# catstick package builder — builds ONLY luci-app-catstick against the
+# OpenWrt SDK (no full firmware). Triggered by pushes touching the package
+# or this workflow, or manually. Artifact: luci-app-catstick-apk.
+#
+name: catstick Package
+
+on:
+  push:
+    branches: [openwrt-official]
+    paths:
+      - 'luci-app-catstick/**'
+      - '.github/workflows/catstick-pkg.yml'
+  workflow_dispatch:
+
+env:
+  SDK_NAME: openwrt-sdk-25.12.6-x86-64_gcc-14.3.0_musl.Linux-x86_64
+  SDK_URL: https://downloads.openwrt.org/releases/25.12.6/targets/x86/64/openwrt-sdk-25.12.6-x86-64_gcc-14.3.0_musl.Linux-x86_64.tar.zst
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential gawk unzip git curl rsync file python3 zstd
+
+      - name: Download OpenWrt SDK
+        run: |
+          curl -fSL -o sdk.tar.zst "$SDK_URL"
+          tar --zstd -xf sdk.tar.zst
+          mv "$SDK_NAME" sdk
+
+      - name: Build luci-app-catstick
+        run: |
+          cd sdk
+          # keep only the feeds this package needs (luci.mk, uhttpd/base, curl)
+          sed -i -E '/routing|telephony|video/d' feeds.conf.default
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+          rm -rf package/luci-app-catstick
+          cp -a "$GITHUB_WORKSPACE/luci-app-catstick" package/
+          make defconfig
+          echo 'CONFIG_PACKAGE_luci-app-catstick=y' >> .config
+          make defconfig
+          make package/luci-app-catstick/compile V=s
+
+      - name: Collect package artifacts
+        run: |
+          mkdir -p dist
+          find sdk/bin -name 'luci-app-catstick*.apk' -exec cp -v {} dist/ \;
+          ls -lh dist/
+
+      - name: Upload luci-app-catstick package
+        uses: actions/upload-artifact@v4
+        with:
+          name: luci-app-catstick-apk
+          path: dist/
+          retention-days: 30
