@@ -100,3 +100,14 @@ else
     echo "ERROR: luci-app-catstick not found in $MORT_ROOT" >&2
     exit 1
 fi
+
+# luci-app-dockermort: MortOP 自研 Docker 管理页 —— 固件不再编译官方 luci-app-dockerman。
+# 源码在本仓库 luci-app-dockermort/,行为与 luci-app-catstick 相同。
+if [ -d "$MORT_ROOT/luci-app-dockermort" ]; then
+    rm -rf package/luci-app-dockermort
+    cp -a "$MORT_ROOT/luci-app-dockermort" package/luci-app-dockermort
+    echo "luci-app-dockermort: copied from $MORT_ROOT"
+else
+    echo "ERROR: luci-app-dockermort not found in $MORT_ROOT" >&2
+    exit 1
+fi
