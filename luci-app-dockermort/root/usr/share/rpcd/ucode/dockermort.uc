@@ -39,6 +39,67 @@ function valid_name(n) {
 	return !!match(n, /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/);
 }
 
+function ipv4_to_int(ip) {
+	if (!match(ip, /^[0-9]{1,3}(\.[0-9]{1,3}){3}$/)) return -1;
+	let parts = split(ip, '.');
+	let n = 0;
+	for (let i = 0; i < 4; i++) {
+		let o = int(parts[i]);
+		if (o > 255) return -1;
+		n = n * 256 + o;
+	}
+	return n;
+}
+
+function pow2(n) { let r = 1; for (let i = 0; i < n; i++) r = r * 2; return r; }
+
+function cidr_range(cidr) {
+	let m = match(cidr, /^([0-9]{1,3}(\.[0-9]{1,3}){3})\/([0-9]{1,2})$/);
+	if (!m) return null;
+	let bits = int(m[3]);
+	if (bits > 32) return null;
+	let base = ipv4_to_int(m[1]);
+	if (base < 0) return null;
+	let size = pow2(32 - bits);
+	let start = base - (base % size);
+	return [start, start + size - 1];
+}
+
+function ranges_overlap(a, b) { return a[0] <= b[1] && b[0] <= a[1]; }
+
+function container_stats_map() {
+	// name -> { cpu, mem, memperc, net }
+	let m = {};
+	let r = run("docker stats --no-stream --format '{{json .}}'", 45);
+	if (r.rc != 0) return m;
+	let lines = split(trim(r.output), '
+');
+	for (let i = 0; i < length(lines); i++) {
+		let line = trim(lines[i]);
+		if (line == '') continue;
+		try {
+			let s = json(line);
+			if (s && s.Name)
+				m[s.Name] = { cpu: s.CPUPerc || '', mem: s.MemUsage || '', mem_perc: s.MemPerc || '', net: s.NetIO || '' };
+		} catch (e) {}
+	}
+	return m;
+}
+
+function strip_tag(ref) {
+	let s = '' + (ref || '');
+	let at = index(s, '@');
+	if (at >= 0) s = substr(s, 0, at);
+	let i = length(s) - 1;
+	while (i > 0) {
+		let c = substr(s, i, 1);
+		if (c == '/') break;
+		if (c == ':') return substr(s, 0, i);
+		i--;
+	}
+	return s;
+}
+
 function file_base(cfg_file) {
 	let parts = split(cfg_file, '/');
 	return parts[length(parts) - 1] || cfg_file;
@@ -79,6 +140,7 @@ function list_containers() {
 		} catch (e) {}
 	}
 
+	let stats = container_stats_map();
 	let out = [];
 	for (let i = 0; i < length(rows); i++) {
 		let r = rows[i];
@@ -86,6 +148,16 @@ function list_containers() {
 		let cfg = inf.Config || {};
 		let host = inf.HostConfig || {};
 		let labels = cfg.Labels || {};
+		let net_ips = '';
+		try {
+			let nws = (inf.NetworkSettings && inf.NetworkSettings.Networks) || {};
+			let parts = [];
+			for (let k in nws) {
+				let a = nws[k] && nws[k].IPAddress;
+				if (a) push(parts, k + ' ' + a);
+			}
+			net_ips = joinstr(parts, ', ');
+		} catch (e) {}
 
 		push(out, {
 			name: r.Names,
@@ -98,7 +170,9 @@ function list_containers() {
 			compose_service: labels['com.docker.compose.service'] || '',
 			config_files: labels['com.docker.compose.project.config_files'] || '',
 			network: host.NetworkMode || '',
-			restart: (host.RestartPolicy && host.RestartPolicy.Name) || ''
+			restart: (host.RestartPolicy && host.RestartPolicy.Name) || '',
+			stats: stats[r.Names] || null,
+			net_ips: net_ips
 		});
 	}
 	return { containers: out };
@@ -107,6 +181,8 @@ function list_containers() {
 function container_action(name, action) {
 	if (!valid_name(name))
 		return { error: 'invalid container name' };
+	if (action == 'remove')
+		return container_remove(name);
 	if (action != 'start' && action != 'stop' && action != 'restart')
 		return { error: 'invalid action' };
 	return run('docker ' + action + ' ' + shquote(name), 90);
@@ -143,65 +219,28 @@ function inspect_one(name) {
 	return arr[0];
 }
 
-function update_container(name) {
-	if (!valid_name(name))
-		return { error: 'invalid container name' };
-	let inf = inspect_one(name);
-	if (!inf)
-		return { error: 'inspect failed' };
-
-	let labels = (inf.Config && inf.Config.Labels) || {};
-	let files = labels['com.docker.compose.project.config_files'] || '';
-	let svc = labels['com.docker.compose.service'] || '';
-
-	if (files != '' && svc != '') {
-		let fs_list = split(files, ',');
-		let fl = [];
-		for (let i = 0; i < length(fs_list); i++) {
-			let f = trim(fs_list[i]);
-			if (f != '')
-				push(fl, '-f ' + shquote(f));
-		}
-		let base = 'docker compose ' + joinstr(fl, ' ');
-		let r1 = run(base + ' pull ' + shquote(svc), 480);
-		if (r1.rc != 0)
-			return { ok: false, output: '[pull]\n' + r1.output };
-		let r2 = run(base + ' up -d --no-deps ' + shquote(svc), 180);
-		return { ok: r2.rc == 0, output: '[pull]\n' + r1.output + '\n[up -d]\n' + r2.output };
-	}
-
-	// Not compose-managed: pull image, then recreate from inspect.
-	let image = inf.Config && inf.Config.Image;
-	if (!image)
-		return { error: '无法确定镜像名' };
-	let r1 = run('docker pull ' + shquote(image), 480);
-	if (r1.rc != 0)
-		return { ok: false, output: '[pull]\n' + r1.output };
-
+function recreate_from_inspect(inf, new_name) {
 	let host = inf.HostConfig || {};
 	let cfg = inf.Config || {};
 	let netmode = host.NetworkMode || 'default';
 	if (match(netmode, /^container:/))
-		return { ok: false, output: '[pull]\n' + r1.output +
-			'\n该容器 network_mode=container:<x>,无法安全自动重建,请手动处理' };
+		return { rc: -1, output: 'network_mode=container:<x> 无法自动重建' };
 
-	let args = [ 'run', '-d', '--name', shquote(name) ];
-
+	let args = [ 'run', '-d', '--name', shquote(new_name) ];
 	let rp = (host.RestartPolicy && host.RestartPolicy.Name) || '';
 	if (rp != '' && rp != 'no')
 		push(args, '--restart', shquote(rp));
-
 	if (netmode == 'host' || netmode == 'none')
 		push(args, '--network', netmode);
 	else if (netmode != 'default' && netmode != 'bridge')
 		push(args, '--network', shquote(netmode));
-
 	if (host.Privileged)
 		push(args, '--privileged');
 	let caps = host.CapAdd || [];
 	for (let i = 0; i < length(caps); i++)
 		push(args, '--cap-add', shquote(caps[i]));
-
+	if (host.ReadonlyRootfs)
+		push(args, '--read-only');
 	if (cfg.Hostname && cfg.Hostname != '')
 		push(args, '--hostname', shquote(cfg.Hostname));
 	if (cfg.WorkingDir && cfg.WorkingDir != '')
@@ -209,7 +248,6 @@ function update_container(name) {
 	if (cfg.User && cfg.User != '')
 		push(args, '--user', shquote(cfg.User));
 
-	// Port bindings
 	let pb = host.PortBindings || {};
 	for (let cp in pb) {
 		let binds = pb[cp];
@@ -219,7 +257,6 @@ function update_container(name) {
 		}
 	}
 
-	// Mounts
 	let mounts = inf.Mounts || [];
 	for (let i = 0; i < length(mounts); i++) {
 		let m = mounts[i];
@@ -227,12 +264,11 @@ function update_container(name) {
 		if (m.Type == 'bind' || m.Type == 'volume')
 			spec = m.Source + ':' + m.Destination + (m.RW === false ? ':ro' : '');
 		else if (m.Type == 'tmpfs')
-			continue; // docker run --tmpfs handled via --tmpfs; skip for simplicity
+			continue;
 		if (spec != '')
 			push(args, '-v', shquote(spec));
 	}
 
-	// Environment
 	let envs = cfg.Env || [];
 	for (let i = 0; i < length(envs); i++)
 		push(args, '-e', shquote(envs[i]));
@@ -243,28 +279,123 @@ function update_container(name) {
 		else
 			push(args, '--entrypoint', shquote(cfg.Entrypoint));
 	}
-
-	push(args, shquote(image));
-
-	if (cfg.Entrypoint === null || !cfg.Entrypoint) {
-		// cmd appended as-is
-	}
+	push(args, shquote(cfg.Image));
 	if (cfg.Cmd) {
 		if (type(cfg.Cmd) == 'array')
 			for (let i = 0; i < length(cfg.Cmd); i++)
 				push(args, shquote(cfg.Cmd[i]));
 	}
+	return run('docker ' + joinstr(args, ' '), 120);
+}
 
-	let stop_res = run('docker stop -t 15 ' + shquote(name), 40);
-	let rm_res = run('docker rm ' + shquote(name), 30);
-	if (rm_res.rc != 0)
-		return { ok: false, output: '[pull]\n' + r1.output + '\n[rm]\n' + rm_res.output };
-	let r2 = run('docker ' + joinstr(args, ' '), 120);
+function ts_stamp() {
+	let r = run('date +%Y%m%d-%H%M%S', 5);
+	return trim(r.output);
+}
+
+function update_container(name) {
+	if (!valid_name(name))
+		return { error: 'invalid container name' };
+	let inf = inspect_one(name);
+	if (!inf)
+		return { error: 'inspect failed' };
+
+	let labels = (inf.Config && inf.Config.Labels) || {};
+	let img = (inf.Config && inf.Config.Image) || '';
+	let repo = strip_tag(img);
+
+	// 升级前先给当前镜像打回滚 tag（compose 和非 compose 都需要：重建后旧镜像会变悬空）
+	let rb_tag = '';
+	let rb_msg = '';
+	if (repo != '' && index(img, 'sha256:') < 0) {
+		rb_tag = repo + ':rollback-' + ts_stamp();
+		let tr = run('docker tag ' + shquote(img) + ' ' + shquote(rb_tag), 30);
+		if (tr.rc != 0)
+			return { ok: false, output: '旧镜像打回滚标签失败:\n' + tr.output };
+		rb_msg = '回滚镜像: ' + rb_tag + '\n';
+	}
+
+	let files = labels['com.docker.compose.project.config_files'] || '';
+	let svc = labels['com.docker.compose.service'] || '';
+	let is_compose = (files != '' && svc != '');
+
+	if (is_compose) {
+		// compose：up -d 会自动替换容器（同项目同服务），无需手动 rename 留底；
+		// 回滚方式: docker tag <rb> <原tag> 后再 compose up -d
+		let fl = [];
+		let fs_list = split(files, ',');
+		for (let i = 0; i < length(fs_list); i++) {
+			let f = trim(fs_list[i]);
+			if (f != '') push(fl, '-f ' + shquote(f));
+		}
+		let base = 'docker compose ' + joinstr(fl, ' ');
+		let r1 = run(base + ' pull ' + shquote(svc), 600);
+		if (r1.rc != 0)
+			return { ok: false, output: rb_msg + '[pull]\n' + r1.output };
+		let r2 = run(base + ' up -d --no-deps ' + shquote(svc), 300);
+		return {
+			ok: r2.rc == 0,
+			role: 'compose',
+			rollback_tag: rb_tag,
+			note: 'compose 项目: 旧容器已被自动替换;回滚请执行: docker tag ' + rb_tag + ' ' + img + ' && ' + base + ' up -d',
+			output: rb_msg + '[pull]\n' + r1.output + '\n[up -d]\n' + r2.output
+		};
+	}
+
+	// 非 compose：先停 -> 重命名留底 -> 拉新 -> 重建
+	let stop_r = run('docker stop -t 15 ' + shquote(name), 40);
+	let old = name + '_old';
+	let chk = run('docker inspect --format x ' + shquote(old) + ' 2>&1', 10);
+	if (chk.rc == 0) {
+		run('docker start ' + shquote(name), 30);
+		return { ok: false, output: rb_msg + '已存在容器 ' + old + ',已取消升级(原容器已重新启动)。请先处理 ' + old + '。' };
+	}
+	let rn = run('docker rename ' + shquote(name) + ' ' + shquote(old), 15);
+	if (rn.rc != 0) {
+		run('docker start ' + shquote(name), 30);
+		return { ok: false, output: rb_msg + '重命名失败: ' + rn.output };
+	}
+	let r1 = run('docker pull ' + shquote(img), 600);
+	if (r1.rc != 0)
+		return { ok: false, output: rb_msg + '[pull 失败,原容器保持停止状态,名为 ' + old + ']\n' + r1.output };
+	let r2 = recreate_from_inspect(inf, name);
 	return {
 		ok: r2.rc == 0,
-		output: '[pull]\n' + r1.output + '\n[stop/rm]\n' + stop_res.output + rm_res.output
-			+ '\n[run]\n' + r2.output
+		role: 'docker',
+		old_name: old,
+		rollback_tag: rb_tag,
+		note: r2.rc == 0 ? ('旧容器已保留为 ' + old + '(已停止);确认无误后可手动删除;回滚: docker rm -f ' + name + ' && docker rename ' + old + ' ' + name) : '',
+		output: rb_msg + '[stop/rename] ' + stop_r.output + 'renamed->' + old + '\n[pull]\n' + r1.output + '\n[run]\n' + r2.output
 	};
+}
+
+function container_remove(name) {
+	if (!valid_name(name))
+		return { error: 'invalid container name' };
+
+	// 若删的是 _old 容器，顺带清理同 repo 的 rollback-* tag
+	let repo = '';
+	if (match(name, /_old$/)) {
+		let r0 = run('docker inspect --format "{{.Config.Image}}" ' + shquote(name), 10);
+		repo = strip_tag(trim(r0.output));
+	}
+	let r = run('docker rm -f ' + shquote(name), 30);
+	if (r.rc != 0)
+		return { ok: false, output: r.output, rc: r.rc };
+
+	let removed_tags = [];
+	if (repo != '') {
+		let t = run('docker images --format "{{.Repository}}:{{.Tag}}" ' + shquote(repo), 15);
+		let lines = split(trim(t.output), '\n');
+		for (let i = 0; i < length(lines); i++) {
+			let tag = trim(lines[i]);
+			if (match(tag, /:rollback-[0-9]{8}-[0-9]{6}$/)) {
+				let rr = run('docker rmi ' + shquote(tag), 30);
+				push(removed_tags, { tag: tag, ok: rr.rc == 0 });
+			}
+		}
+	}
+	return { ok: true, output: r.output, rc: 0, removed_tags: removed_tags };
 }
 
 function yaml_str(s) {
@@ -379,8 +510,8 @@ function list_images() {
 		});
 	}
 
-	// Which image refs are used by containers (best-effort match by tag or id)
-	let used = {};
+	// Which image refs are used by which containers (best-effort: exact ref / +latest / id)
+	let used_by = {};
 	let ps = run('docker ps -a --no-trunc --format \'{{json .}}\'', 20);
 	if (ps.rc == 0) {
 		let lines = split(ps.output, '\n');
@@ -389,21 +520,35 @@ function list_images() {
 			if (line == '')
 				continue;
 			let c = json(line);
-			if (c && c.Image) {
-				used[c.Image] = 1;
-				// docker ps 常省略 :latest — 补一个带 latest 的键用于匹配
-				let img = c.Image, last_slash = 0;
-				for (let k = 0; k < length(img); k++)
-					if (substr(img, k, 1) == '/')
-						last_slash = k;
-				if (index(substr(img, last_slash), ':') < 0 && index(img, '@') < 0)
-					used[img + ':latest'] = 1;
+			if (!c || !c.Image)
+				continue;
+			let keys = [c.Image];
+			let img = c.Image, last_slash = -1;
+			for (let k = 0; k < length(img); k++)
+				if (substr(img, k, 1) == '/')
+					last_slash = k;
+			if (index(substr(img, last_slash + 1), ':') < 0 && index(img, '@') < 0)
+				push(keys, img + ':latest');
+			for (let j = 0; j < length(keys); j++) {
+				if (!used_by[keys[j]])
+					used_by[keys[j]] = [];
+				push(used_by[keys[j]], c.Names || '');
 			}
 		}
 	}
 	for (let i = 0; i < length(rows); i++) {
 		let r = rows[i];
-		r.in_use = !!(used[r.ref] || used[r.id] || used['sha256:' + r.id] || used[r.repository + '@' + r.id]);
+		let raw_hit = used_by[r.ref] || used_by[r.repository + ':' + (r.tag || 'latest')] || used_by[r.id] || used_by['sha256:' + r.id] || [];
+		let seen = {};
+		let names = [];
+		for (let k = 0; k < length(raw_hit); k++) {
+			if (!seen[raw_hit[k]]) {
+				seen[raw_hit[k]] = 1;
+				push(names, raw_hit[k]);
+			}
+		}
+		r.used_by = names;
+		r.in_use = length(names) > 0;
 	}
 	return { images: rows };
 }
@@ -428,8 +573,8 @@ function image_remove(id, force) {
 
 function image_prune() {
 	let r = run('docker image prune -f', 300);
-	r.ok = (r.rc == 0);
-	return r;
+	let m = match(r.output, /Total reclaimed space:\s*([^\n]+)/);
+	return { ok: r.rc == 0, output: r.output, reclaimed: m ? trim(m[1]) : '' };
 }
 
 function list_networks() {
@@ -449,6 +594,93 @@ function list_networks() {
 	return { networks: rows };
 }
 
+function compose_yaml_from_spec(spec, name) {
+	let lines = [ 'services:', '  ' + name + ':' ];
+	push(lines, '    image: ' + yaml_str(spec.image));
+	push(lines, '    container_name: ' + yaml_str(name));
+	let restart = '' + (spec.restart || 'unless-stopped');
+	if (restart != 'no')
+		push(lines, '    restart: ' + restart);
+
+	let network = trim('' + (spec.network || ''));
+	let external_net = '';
+	if (network == 'host' || network == 'none') {
+		push(lines, '    network_mode: ' + network);
+	} else if (network != '' && network != 'bridge') {
+		external_net = network;
+		push(lines, '    networks:');
+		push(lines, '      - ' + yaml_str(network));
+	}
+
+	if (spec.privileged)
+		push(lines, '    privileged: true');
+	let caps = spec.cap_add;
+	if (type(caps) == 'array' && length(caps)) {
+		push(lines, '    cap_add:');
+		for (let i = 0; i < length(caps); i++) {
+			let c = trim('' + caps[i]);
+			if (c != '')
+				push(lines, '      - ' + yaml_str(c));
+		}
+	}
+	if (spec.hostname && trim('' + spec.hostname) != '')
+		push(lines, '    hostname: ' + yaml_str(trim('' + spec.hostname)));
+	if (spec.user && trim('' + spec.user) != '')
+		push(lines, '    user: ' + yaml_str(trim('' + spec.user)));
+	if (spec.workdir && trim('' + spec.workdir) != '')
+		push(lines, '    working_dir: ' + yaml_str(trim('' + spec.workdir)));
+	if (spec.entrypoint && trim('' + spec.entrypoint) != '')
+		push(lines, '    entrypoint: ' + yaml_str(trim('' + spec.entrypoint)));
+
+	let ports = (type(spec.ports) == 'array') ? spec.ports : [];
+	let pv = [];
+	for (let i = 0; i < length(ports); i++) {
+		let v = trim('' + ports[i]);
+		if (v != '') push(pv, v);
+	}
+	if (length(pv)) {
+		push(lines, '    ports:');
+		for (let i = 0; i < length(pv); i++)
+			push(lines, '      - ' + yaml_str(pv[i]));
+	}
+
+	let vols = (type(spec.volumes) == 'array') ? spec.volumes : [];
+	let vv = [];
+	for (let i = 0; i < length(vols); i++) {
+		let v = trim('' + vols[i]);
+		if (v != '') push(vv, v);
+	}
+	if (length(vv)) {
+		push(lines, '    volumes:');
+		for (let i = 0; i < length(vv); i++)
+			push(lines, '      - ' + yaml_str(vv[i]));
+	}
+
+	let envs = (type(spec.env) == 'array') ? spec.env : [];
+	let ev = [];
+	for (let i = 0; i < length(envs); i++) {
+		let v = trim('' + envs[i]);
+		if (v != '') push(ev, v);
+	}
+	if (length(ev)) {
+		push(lines, '    environment:');
+		for (let i = 0; i < length(ev); i++)
+			push(lines, '      - ' + yaml_str(ev[i]));
+	}
+
+	let cmd = trim('' + (spec.command || ''));
+	if (cmd != '')
+		push(lines, '    command: ' + yaml_str(cmd));
+
+	if (external_net != '') {
+		push(lines, 'networks:');
+		push(lines, '  ' + external_net + ':');
+		push(lines, '    external: true');
+	}
+
+	return joinstr(lines, '\n') + '\n';
+}
+
 function create_container(spec) {
 	if (type(spec) != 'object')
 		return { error: 'spec must be an object' };
@@ -456,88 +688,62 @@ function create_container(spec) {
 	if (!valid_image_ref(image))
 		return { error: '非法或缺失的镜像名' };
 
-	let args = [ 'run', '-d' ];
-
 	let name = trim('' + (spec.name || ''));
-	if (name != '') {
-		if (!valid_name(name))
-			return { error: '容器名不合法' };
-		push(args, '--name', shquote(name));
-	}
+	if (name == '')
+		return { error: 'compose 模式需要容器名(也用作 stack 名)' };
+	if (!valid_name(name))
+		return { error: '容器名不合法' };
 
 	let restart = '' + (spec.restart || 'unless-stopped');
 	let ok_policy = (restart == 'no' || restart == 'always' || restart == 'unless-stopped' || restart == 'on-failure');
-	if (ok_policy) {
-		if (restart != 'no')
-			push(args, '--restart', restart);
-	} else
+	if (!ok_policy)
 		return { error: '非法 restart 策略' };
 
 	let network = trim('' + (spec.network || ''));
-	if (network != '') {
-		if (!valid_network_name(network))
-			return { error: '非法网络名' };
-		push(args, '--network', network);
-	}
+	if (network != '' && !valid_network_name(network))
+		return { error: '非法网络名' };
 
-	if (spec.privileged)
-		push(args, '--privileged');
-	let caplist = spec.cap_add;
-	if (type(caplist) == 'array')
-		for (let i = 0; i < length(caplist); i++) {
-			let c = trim('' + caplist[i]);
-			if (c != '') {
-				if (!match(c, /^[A-Za-z0-9_]+$/))
-					return { error: '非法 cap-add: ' + c };
-				push(args, '--cap-add', c);
-			}
+	// 校验端口格式
+	let ports = (type(spec.ports) == 'array') ? spec.ports : [];
+	let port_re = /^([0-9.]+:)?[0-9]{1,5}(-[0-9]{1,5})?:[0-9]{1,5}(-[0-9]{1,5})?(\/(tcp|udp))?$/;
+	for (let i = 0; i < length(ports); i++) {
+		let v = trim('' + ports[i]);
+		if (v == '') continue;
+		if (!match(v, port_re))
+			return { error: '端口格式不合法: ' + v };
+	}
+	// 校验 cap
+	let caps = spec.cap_add;
+	if (type(caps) == 'array')
+		for (let i = 0; i < length(caps); i++) {
+			let c = trim('' + caps[i]);
+			if (c != '' && !match(c, /^[A-Za-z0-9_]+$/))
+				return { error: '非法 cap-add: ' + c };
 		}
 
-	if (spec.hostname) {
-		let h = trim('' + spec.hostname);
-		if (h != '') {
-			if (!valid_name(h))
-				return { error: '非法 hostname' };
-			push(args, '--hostname', shquote(h));
-		}
-	}
-	if (spec.user && trim('' + spec.user) != '')
-		push(args, '--user', shquote(trim('' + spec.user)));
-	if (spec.workdir && trim('' + spec.workdir) != '')
-		push(args, '--workdir', shquote(trim('' + spec.workdir)));
-	if (spec.entrypoint && trim('' + spec.entrypoint) != '')
-		push(args, '--entrypoint', shquote(trim('' + spec.entrypoint)));
+	// 生成 compose 并写入 /etc/docker-stacks/<name>/docker-compose.yml
+	let dir = '/etc/docker-stacks/' + name;
+	let chk = run('if [ -e ' + shquote(dir) + ' ]; then echo exists; else echo ok; fi', 5);
+	if (trim(chk.output) == 'exists')
+		return { error: '目录已存在: ' + dir + ' (同名容器/stack 已存在)' };
 
-	let lists = [
-		[ 'ports',   '-p', /^([0-9.]+:)?[0-9]{1,5}(-[0-9]{1,5})?:[0-9]{1,5}(-[0-9]{1,5})?(\/(tcp|udp))?$/ ],
-		[ 'volumes', '-v', null ],
-		[ 'env',     '-e', null ]
-	];
-	for (let i = 0; i < length(lists); i++) {
-		let key = lists[i][0], flag = lists[i][1], re = lists[i][2];
-		let arr = spec[key];
-		if (type(arr) != 'array')
-			continue;
-		for (let j = 0; j < length(arr); j++) {
-			let v = trim('' + arr[j]);
-			if (v == '')
-				continue;
-			if (re && !match(v, re))
-				return { error: '格式不合法: ' + v };
-			push(args, flag, shquote(v));
-		}
-	}
+	let yaml = compose_yaml_from_spec(spec, name);
+	let mk = run('mkdir -p ' + shquote(dir), 10);
+	if (mk.rc != 0)
+		return { error: '无法创建目录 ' + dir + ': ' + mk.output };
 
-	push(args, shquote(image));
+	const fs = require('fs');
+	let f = fs.open(dir + '/docker-compose.yml', 'w');
+	if (!f)
+		return { error: '无法写入 ' + dir + '/docker-compose.yml' };
+	fs.write(f, yaml);
+	fs.close(f);
 
-	// Raw command line appended verbatim (ran through sh -c anyway);
-	// the page is an admin-only docker CLI, this is intentional.
-	let cmd = trim('' + (spec.command || ''));
-	let cmdline = 'docker ' + joinstr(args, ' ') + (cmd != '' ? ' ' + cmd : '');
-
-	let r = run(cmdline, 300);
-	r.ok = (r.rc == 0);
-	return r;
+	let r = run('docker compose -f ' + shquote(dir + '/docker-compose.yml') + ' -p ' + shquote(name) + ' up -d', 300);
+	let out = '[compose 文件] ' + dir + '/docker-compose.yml\n[compose up -d]\n' + r.output;
+	if (r.rc != 0)
+		return { ok: false, output: out, compose_file: dir + '/docker-compose.yml' };
+	return { ok: true, output: out, compose_file: dir + '/docker-compose.yml' };
 }
 
 function export_container(name) {
@@ -871,7 +1077,10 @@ function networks_health() {
 			carrier: null,
 			addr: '',
 			containers: 0,
-			subnet: ''
+			subnet: '',
+			gateway: '',
+			internal: false,
+			containers_list: []
 		};
 
 		// detailed inspect for container count + subnet
@@ -883,15 +1092,25 @@ function networks_health() {
 				item.id = (d.Id || '');
 				if (d.IPAM && d.IPAM.Config) {
 					let cfgs = d.IPAM.Config;
-					for (let k = 0; k < length(cfgs); k++)
-						if (cfgs[k].Subnet)
+					for (let k = 0; k < length(cfgs); k++) {
+						if (cfgs[k].Subnet && item.subnet == '')
 							item.subnet = cfgs[k].Subnet;
+						if (cfgs[k].Gateway && item.gateway == '')
+							item.gateway = cfgs[k].Gateway;
+					}
 				}
+				if (d.Internal)
+					item.internal = true;
 				if (d.Containers) {
 					let n = 0;
-					for (let key in d.Containers)
+					let cnames = [];
+					for (let key in d.Containers) {
 						n++;
+						let cn = d.Containers[key] && d.Containers[key].Name;
+						if (cn) push(cnames, cn);
+					}
 					item.containers = n;
+					item.containers_list = cnames;
 				}
 			}
 		} catch (e) {}
@@ -919,42 +1138,353 @@ function networks_health() {
 	return { networks: out };
 }
 
-function used_volume_names() {
-	let used = {};
-	let ps = run("docker ps -a --format '{{.Names}}'", 20);
+
+function image_save(ids, path) {
+	if (type(ids) != 'array' || length(ids) == 0)
+		return { error: '未选择镜像' };
+	let refs = [];
+	for (let i = 0; i < length(ids); i++) {
+		let r = trim('' + ids[i]);
+		if (!valid_image_ref(r) && !match(r, /^[0-9a-fA-F]{12,64}$/))
+			return { error: '非法镜像: ' + r };
+		push(refs, shquote(r));
+	}
+	path = trim('' + (path || ''));
+	if (!match(path, /^\/[^
+]*$/))
+		return { error: '路径必须是绝对路径' };
+	if (index(path, '..') >= 0)
+		return { error: '路径不能包含 ..' };
+	if (!match(path, /\.tar$/i))
+		return { error: '文件名需以 .tar 结尾' };
+	// 目标目录必须已存在且可写(不自动创建)
+	let last_slash = -1;
+	for (let i = 0; i < length(path); i++)
+		if (substr(path, i, 1) == '/') last_slash = i;
+	let dir = substr(path, 0, last_slash) || '/';
+	let dchk = run('test -d ' + shquote(dir) + ' && test -w ' + shquote(dir) + ' && echo ok', 5);
+	if (trim(dchk.output) != 'ok')
+		return { error: '目录不存在或不可写: ' + dir };
+	let r = run('docker save -o ' + shquote(path) + ' ' + joinstr(refs, ' '), 1800);
+	if (r.rc != 0)
+		return { ok: false, output: r.output };
+	let sz = run('wc -c < ' + shquote(path), 10);
+	return { ok: true, path: path, size: int(trim(sz.output)) || 0 };
+}
+
+function image_load(path) {
+	path = trim('' + (path || ''));
+	if (index(path, '..') >= 0)
+		return { error: '路径不能包含 ..' };
+	if (!match(path, /^\/[^
+]*\.(tar|tar\.gz|tgz)$/i))
+		return { error: '只支持以 .tar / .tar.gz / .tgz 结尾的绝对路径' };
+	let chk = run('test -f ' + shquote(path) + ' && echo ok', 5);
+	if (trim(chk.output) != 'ok')
+		return { error: '文件不存在: ' + path };
+	let r = run('docker load -i ' + shquote(path), 1800);
+	return { ok: r.rc == 0, output: r.output };
+}
+
+function list_tar_files(dir) {
+	let d = trim('' + (dir || '')) || '/opt/docker/images';
+	if (!match(d, /^\/[^
+]*$/))
+		return { error: '路径必须是绝对路径' };
+	if (index(d, '..') >= 0)
+		return { error: '路径不能包含 ..' };
+	let chk = run('test -d ' + shquote(d) + ' && echo ok', 5);
+	if (trim(chk.output) != 'ok')
+		return { dir: d, files: [], missing: true };
+	// 列出目录内直接的 .tar/.tar.gz/.tgz 文件
+	let cmd = 'for f in ' + shquote(d) + '/*.tar ' + shquote(d) + '/*.tar.gz ' + shquote(d) + '/*.tgz; do [ -f "$f" ] || continue; printf "%s|" "$f"; wc -c < "$f" | tr -d "\n"; printf "|"; date -r "$f" +%s; done';
+	let r = run(cmd, 15);
+	let files = [];
+	let base = length(d) - (substr(d, length(d) - 1, 1) == '/' ? 1 : 0); // 去尾斜杠算前缀长度
+	let prefix = substr(d, 0, base) + '/';
+	let lines = split(r.output, '\n');
+	for (let i = 0; i < length(lines); i++) {
+		let line = trim(lines[i]);
+		if (line == '') continue;
+		let p1 = index(line, '|');
+		if (p1 < 0) continue;
+		let p2 = index(substr(line, p1 + 1), '|');
+		if (p2 < 0) continue;
+		p2 += p1 + 1;
+		let full = substr(line, 0, p1);
+		let size = int(substr(line, p1 + 1, p2 - p1 - 1)) || 0;
+		let mtime = int(trim(substr(line, p2 + 1))) || 0;
+		let name = index(full, prefix) == 0 ? substr(full, length(prefix)) : full;
+		push(files, { name: name, path: full, size: size, mtime: mtime });
+	}
+	// 新的在前
+	for (let i = 0; i < length(files); i++)
+		for (let j = i + 1; j < length(files); j++)
+			if (files[j].mtime > files[i].mtime) {
+				let tmp = files[i]; files[i] = files[j]; files[j] = tmp;
+			}
+	return { dir: d, files: files };
+}
+
+function remove_tar_file(path, dir) {
+	path = trim('' + (path || ''));
+	dir = trim('' + (dir || '')) || '/opt/docker/images';
+	if (!match(path, /^\/[^
+]*\.(tar|tar\.gz|tgz)$/i))
+		return { error: '仅允许删除 .tar/.tgz 文件' };
+	if (index(path, '..') >= 0)
+		return { error: '非法路径' };
+	if (index(path, dir + '/') != 0)
+		return { error: '文件不在镜像目录内' };
+	let r = run('rm -f ' + shquote(path), 10);
+	return { ok: r.rc == 0, output: r.output };
+}
+
+function image_tag(id, tag) {
+	id = trim('' + (id || ''));
+	tag = trim('' + (tag || ''));
+	if (!valid_image_ref(id) && !match(id, /^[0-9a-fA-F]{12,64}$/))
+		return { error: '非法镜像标识' };
+	if (!valid_image_ref(tag) || index(tag, ':') < 0 && index(tag, '/') < 0) {
+		// 允许不带斜杠的裸仓库名(如 jellyfin:new)
+	}
+	if (!match(tag, /^[A-Za-z0-9][A-Za-z0-9._\/:@-]{0,255}$/))
+		return { error: '非法 tag' };
+	let r = run('docker tag ' + shquote(id) + ' ' + shquote(tag), 30);
+	return { ok: r.rc == 0, output: r.output };
+}
+
+function image_untag(ref) {
+	ref = trim('' + (ref || ''));
+	if (!match(ref, /^[A-Za-z0-9][A-Za-z0-9._\/:@-]{0,255}$/))
+		return { error: '非法镜像引用' };
+	let r = run('docker rmi ' + shquote(ref), 60);
+	return { ok: r.rc == 0, output: r.output };
+}
+
+function collect_nets() {
+	let out = [];
+	let ls = run('docker network ls -q', 15);
+	let ids = split(trim(ls.output), '\n');
+	let args = [];
+	for (let i = 0; i < length(ids); i++) {
+		let id = trim(ids[i]);
+		if (id != '') push(args, shquote(id));
+	}
+	if (length(args) == 0)
+		return out;
+	let ins = run('docker network inspect ' + joinstr(args, ' '), 30);
+	try {
+		let arr = json(ins.output);
+		if (arr)
+			for (let i = 0; i < length(arr); i++) {
+				let d = arr[i];
+				if (d.IPAM && d.IPAM.Config)
+					for (let j = 0; j < length(d.IPAM.Config); j++) {
+						let cfg = d.IPAM.Config[j];
+						if (cfg && cfg.Subnet)
+							push(out, { name: d.Name || '', subnet: cfg.Subnet, gateway: cfg.Gateway || '' });
+					}
+			}
+	} catch (e) {}
+	return out;
+}
+
+function network_create(name, driver, subnet, gateway, internal, parent) {
+	name = trim('' + (name || ''));
+	if (!match(name, /^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/))
+		return { error: '网络名不合法(字母开头,字母/数字/_-., 最长 63)' };
+	driver = trim('' + (driver || 'bridge'));
+	if (driver != 'bridge' && driver != 'macvlan')
+		return { error: '仅支持 bridge / macvlan' };
+	subnet = trim('' + (subnet || ''));
+	gateway = trim('' + (gateway || ''));
+	parent = trim('' + (parent || ''));
+	internal = !!internal;
+
+	let existing = collect_nets();
+	if (subnet != '') {
+		let r = cidr_range(subnet);
+		if (!r)
+			return { error: '子网格式不对(示例: 172.30.0.0/16)' };
+		for (let i = 0; i < length(existing); i++) {
+			let er = cidr_range(existing[i].subnet);
+			if (er && ranges_overlap(r, er))
+				return { error: '与已有网络 ' + existing[i].name + '(' + existing[i].subnet + ') 重叠' };
+		}
+		if (gateway != '') {
+			let gv = ipv4_to_int(gateway);
+			if (gv < 0)
+				return { error: '网关 IP 不合法' };
+			if (gv < r[0] || gv > r[1])
+				return { error: '网关不在子网内' };
+		}
+	} else {
+		let picked = '';
+		for (let n = 16; n <= 31 && picked == ''; n++) {
+			let cand = '172.' + n + '.0.0/16';
+			let cr = cidr_range(cand);
+			let busy = false;
+			for (let j = 0; j < length(existing); j++) {
+				let er = cidr_range(existing[j].subnet);
+				if (er && ranges_overlap(cr, er)) { busy = true; break; }
+			}
+			if (!busy) picked = cand;
+		}
+		if (picked == '')
+			return { error: '172.16/12 内没有可用的 /16,请手动指定子网' };
+		subnet = picked;
+	}
+
+	let cmd = 'docker network create --driver ' + shquote(driver);
+	cmd += ' --subnet ' + shquote(subnet);
+	if (gateway != '')
+		cmd += ' --gateway ' + shquote(gateway);
+	if (internal)
+		cmd += ' --internal';
+	if (driver == 'macvlan') {
+		if (!match(parent, /^[A-Za-z0-9_.-]{1,32}$/))
+			return { error: 'macvlan 需要合法的父接口名(如 br-lan)' };
+		cmd += ' -o parent=' + shquote(parent);
+	}
+	cmd += ' ' + shquote(name);
+	let r = run(cmd, 30);
+	if (r.rc != 0)
+		return { ok: false, output: trim(r.output) };
+	return { ok: true, name: name, subnet: subnet, output: trim(r.output) };
+}
+
+function network_remove(name) {
+	name = trim('' + (name || ''));
+	if (!match(name, /^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/))
+		return { error: '网络名不合法' };
+	if (name == 'bridge' || name == 'host' || name == 'none')
+		return { error: '系统网络(bridge/host/none)不可删除' };
+	let ins = run('docker network inspect ' + shquote(name), 10);
+	if (ins.rc != 0)
+		return { error: '网络不存在或不可见: ' + trim(ins.output) };
+	try {
+		let arr = json(ins.output);
+		let d = arr && arr[0];
+		let n = 0;
+		if (d && d.Containers)
+			for (let k in d.Containers) n++;
+		if (n > 0)
+			return { error: '网络仍被 ' + n + ' 个容器使用,无法删除' };
+	} catch (e) {
+		return { error: '无法解析网络信息' };
+	}
+	let r = run('docker network rm ' + shquote(name), 15);
+	return { ok: r.rc == 0, output: r.output, rc: r.rc };
+}
+
+function volumes_in_use() {
+	// volume name -> [container names]
+	let map = {};
+	let ps = run("docker ps -a --format '{{json .}}'", 20);
 	if (ps.rc != 0)
-		return used;
+		return map;
 	let names = [];
-	let raw = split(ps.output, '
-');
-	for (let i = 0; i < length(raw); i++) {
-		let n = trim(raw[i]);
-		if (n != '')
-			push(names, shquote(n));
+	let lines = split(trim(ps.output), '\n');
+	for (let i = 0; i < length(lines); i++) {
+		let line = trim(lines[i]);
+		if (line == '') continue;
+		try {
+			let c = json(line);
+			if (c && c.Names)
+				push(names, shquote(c.Names));
+		} catch (e) {}
 	}
 	if (length(names) == 0)
-		return used;
+		return map;
 	let ins = run('docker inspect ' + joinstr(names, ' '), 60);
 	try {
 		let arr = json(ins.output);
 		if (arr) {
 			for (let i = 0; i < length(arr); i++) {
-				let mounts = arr[i].Mounts || [];
+				let arrc = arr[i];
+				let cname = replace(arrc.Name || '', /^\//, '');
+				let mounts = arrc.Mounts || [];
 				for (let j = 0; j < length(mounts); j++) {
-					if (mounts[j].Type == 'volume' && mounts[j].Name)
-						used[mounts[j].Name] = 1;
+					let m = mounts[j];
+					if (m.Type == 'volume' && m.Name) {
+						if (!map[m.Name]) map[m.Name] = [];
+						push(map[m.Name], cname);
+					}
 				}
 			}
 		}
 	} catch (e) {}
-	return used;
+	return map;
+}
+
+function container_bind_mounts() {
+	// [{container, type, source, destination, rw}] - 所有容器的挂载（含 bind）
+	let out = [];
+	let ps = run("docker ps -a --format '{{.Names}}'", 20);
+	if (ps.rc != 0)
+		return out;
+	let names = [];
+	let lines = split(trim(ps.output), '\n');
+	for (let i = 0; i < length(lines); i++) {
+		let n = trim(lines[i]);
+		if (n != '') push(names, shquote(n));
+	}
+	if (length(names) == 0)
+		return out;
+	let ins = run('docker inspect ' + joinstr(names, ' '), 60);
+	try {
+		let arr = json(ins.output);
+		if (arr) {
+			for (let i = 0; i < length(arr); i++) {
+				let cname = replace(arr[i].Name || '', /^\//, '');
+				let mounts = arr[i].Mounts || [];
+				for (let j = 0; j < length(mounts); j++) {
+					let m = mounts[j];
+					if (m.Type == 'bind' || m.Type == 'volume') {
+						push(out, {
+							container: cname,
+							type: m.Type,
+							source: m.Source || '',
+							destination: m.Destination || '',
+							rw: m.RW !== false
+						});
+					}
+				}
+			}
+		}
+	} catch (e) {}
+	return out;
+}
+
+function volume_sizes() {
+	// name -> size string, 解析 `docker system df -v` 的 Local Volumes 段
+	let map = {};
+	let r = run('docker system df -v', 30);
+	if (r.rc != 0)
+		return map;
+	let in_vol = false;
+	let seen_header = false;
+	let lines = split(r.output, '\n');
+	for (let i = 0; i < length(lines); i++) {
+		let line = lines[i];
+		if (index(line, 'Local Volumes') >= 0) { in_vol = true; continue; }
+		if (in_vol) {
+			if (trim(line) == '') { if (seen_header) break; continue; }
+			if (index(line, 'VOLUME NAME') >= 0) { seen_header = true; continue; }
+			let m = match(line, /^([0-9a-f]{6,64})[ 	]+[0-9]+[ 	]+([0-9.]+[ 	]*[kMGTPEBi]+B?)/);
+			if (m) map[m[1]] = trim(m[2]);
+		}
+	}
+	return map;
 }
 
 function list_volumes() {
 	let r = run('docker volume ls --format \'{{json .}}\'', 20);
 	if (r.rc != 0)
 		return { error: r.output };
-	let used = used_volume_names();
+	let used = volumes_in_use();
+	let sizes = volume_sizes();
 	let rows = [];
 	let raw = split(r.output, '\n');
 	for (let i = 0; i < length(raw); i++) {
@@ -962,16 +1492,28 @@ function list_volumes() {
 		if (line == '')
 			continue;
 		let c = json(line);
-		if (c)
-			push(rows, {
-				name: c.Name || '',
-				driver: c.Driver || '',
-				scope: c.Scope || '',
-				mountpoint: c.Mountpoint || '',
-			in_use: (c.Name && used[c.Name]) ? true : false
-			});
+		if (!c)
+			continue;
+		let nm = c.Name || '';
+		let used_by = used[nm] || [];
+		push(rows, {
+			name: nm,
+			driver: c.Driver || '',
+			scope: c.Scope || '',
+			mountpoint: c.Mountpoint || '',
+			created: c.CreatedAt || '',
+			size: sizes[nm] || '',
+			in_use: length(used_by) > 0,
+			used_by: used_by
+		});
 	}
-	return { volumes: rows };
+	return { volumes: rows, bind_mounts: container_bind_mounts() };
+}
+
+function volume_prune() {
+	let r = run('docker volume prune -f', 60);
+	let m = match(r.output, /Total reclaimed space:\s*([^\n]+)/);
+	return { ok: r.rc == 0, output: r.output, reclaimed: m ? trim(m[1]) : '' };
 }
 
 function remove_volume(name, force) {
@@ -982,9 +1524,10 @@ function remove_volume(name, force) {
 	return r;
 }
 
-function events() {
+function events(include_exec) {
 	// 回看最近 24h 的 docker 事件(JSON Lines,截取末尾 200 条)
-	let r = run("T=$(date +%s); SINCE=$((T - 86400)); docker events --since $SINCE --until $T --filter type=container --filter type=image --filter type=network --filter type=volume --format '{{json .}}' | grep -v exec_ | tail -n 100", 30);
+	let grep_part = include_exec ? '' : ' | grep -v exec_';
+	let r = run("T=$(date +%s); SINCE=$((T - 86400)); docker events --since $SINCE --until $T --filter type=container --filter type=image --filter type=network --filter type=volume --format '{{json .}}'" + grep_part + " | tail -n 100", 30);
 	if (r.rc != 0)
 		return { error: r.output };
 	let rows = [];
@@ -998,7 +1541,7 @@ function events() {
 			if (!c)
 				continue;
 			let action = '' + (c.Action || '');
-			if (index(action, 'exec_') == 0)
+			if (!include_exec && index(action, 'exec_') == 0)
 				continue;
 			let actor = '';
 			if (c.Actor && c.Actor.Attributes)
@@ -1046,6 +1589,22 @@ return {
 		image_remove: { args: { id: '', force: false },
 		           call: function(req) { return image_remove(req.args.id, req.args.force); } },
 		image_prune: { call: function() { return image_prune(); } },
+		image_save: { args: { ids: [], path: '' },
+		           call: function(req) { return image_save(req.args.ids, req.args.path); } },
+		image_load: { args: { path: '' },
+		           call: function(req) { return image_load(req.args.path); } },
+		image_tars: { args: { dir: '' },
+		           call: function(req) { return list_tar_files(req.args.dir); } },
+		image_tar_rm: { args: { path: '', dir: '' },
+		           call: function(req) { return remove_tar_file(req.args.path, req.args.dir); } },
+		image_tag: { args: { id: '', tag: '' },
+		           call: function(req) { return image_tag(req.args.id, req.args.tag); } },
+		image_untag: { args: { ref: '' },
+		           call: function(req) { return image_untag(req.args.ref); } },
+		network_create: { args: { name: '', driver: 'bridge', subnet: '', gateway: '', internal: false, parent: '' },
+		           call: function(req) { return network_create(req.args.name, req.args.driver, req.args.subnet, req.args.gateway, req.args.internal, req.args.parent); } },
+		network_remove: { args: { name: '' },
+		           call: function(req) { return network_remove(req.args.name); } },
 		networks: { call: function() { return list_networks(); } },
 		create:  { args: { spec: {} },
 		           call: function(req) { return create_container(req.args.spec); } },
@@ -1054,7 +1613,9 @@ return {
 		volumes: { call: function() { return list_volumes(); } },
 		volume_remove: { args: { name: '', force: false },
 		           call: function(req) { return remove_volume(req.args.name, req.args.force); } },
-		events:  { call: function() { return events(); } },
+		volume_prune: { call: function() { return volume_prune(); } },
+		events:  { args: { all: false },
+		           call: function(req) { return events(req.args.all); } },
 		docker0_fix: { call: function() { return docker0_fix(); } },
 		set_auto_start: { args: { enabled: false },
 		           call: function(req) { return set_auto_start(req.args.enabled); } },

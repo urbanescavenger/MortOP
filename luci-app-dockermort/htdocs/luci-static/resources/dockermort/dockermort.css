@@ -1,0 +1,159 @@
+/* dockermort 共享样式 — 25.12 质感(浅/深色自适应) */
+/* 每个视图通过 <link> 引入本文件:L.resource('dockermort/dockermort.css') */
+
+.dockermort {
+	--dm-ink:#1f2430;
+	--dm-mut:#66707f;
+	--dm-line:#e3e6ea;
+	--dm-panel:#ffffff;
+	--dm-soft:#f5f6f8;
+	--dm-accent:#3b6fd6;
+	--dm-accent-soft:#eef3fd;
+	--dm-ok:#1f7a44;
+	--dm-ok-bg:#e9f7ee;
+	--dm-ok-line:#bfe6cd;
+	--dm-warn:#8a6d00;
+	--dm-warn-bg:#fff6e0;
+	--dm-warn-line:#ead98a;
+	--dm-bad:#c8402e;
+	--dm-bad-bg:#fdf3f1;
+	--dm-bad-line:#e0b3ac;
+	--dm-shadow:0 1px 2px rgba(16,24,40,.05);
+	color:var(--dm-ink);
+}
+@media (prefers-color-scheme: dark) {
+	.dockermort {
+		--dm-ink:#e3e7ee;
+		--dm-mut:#8b96a8;
+		--dm-line:#2b3240;
+		--dm-panel:#1e242e;
+		--dm-soft:#181d26;
+		--dm-accent:#6ea3ff;
+		--dm-accent-soft:rgba(110,163,255,.14);
+		--dm-ok:#4ade80;
+		--dm-ok-bg:rgba(46,158,91,.16);
+		--dm-ok-line:rgba(46,158,91,.4);
+		--dm-warn:#e8c558;
+		--dm-warn-bg:rgba(200,160,32,.14);
+		--dm-warn-line:rgba(200,160,32,.4);
+		--dm-bad:#ff8a76;
+		--dm-bad-bg:rgba(200,64,46,.16);
+		--dm-bad-line:rgba(200,64,46,.4);
+		--dm-shadow:0 1px 2px rgba(0,0,0,.4);
+	}
+}
+
+.dockermort .dm-panel { background:var(--dm-panel); border:1px solid var(--dm-line); border-radius:12px; box-shadow:var(--dm-shadow); overflow:hidden; margin-bottom:12px; }
+.dockermort .dm-panel-h { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:10px 14px; border-bottom:1px solid var(--dm-line); flex-wrap:wrap }
+.dockermort .dm-panel-h .t { font-size:13px; font-weight:600 }
+.dockermort .dm-panel-h .t small { color:var(--dm-mut); font-weight:400; font-size:11px; margin-left:6px }
+.dockermort .dm-panel-b { padding:10px 14px }
+
+/* buttons */
+.dockermort .dm-btn { font-family:inherit; font-size:12px; border:1px solid var(--dm-line); background:var(--dm-panel); color:var(--dm-ink); border-radius:8px; padding:6px 13px; cursor:pointer; line-height:1.5; white-space:nowrap }
+.dockermort .dm-btn:hover { border-color:var(--dm-accent); color:var(--dm-accent) }
+.dockermort .dm-btn-pri { background:var(--dm-accent); border-color:var(--dm-accent); color:#fff }
+.dockermort .dm-btn-pri:hover { filter:brightness(1.08); color:#fff }
+.dockermort .dm-btn-danger { color:var(--dm-bad); border-color:var(--dm-bad-line) }
+.dockermort .dm-btn-danger:hover { background:var(--dm-bad-bg); color:var(--dm-bad) }
+.dockermort .dm-btn[disabled] { opacity:.5; cursor:default; pointer-events:none }
+
+.dockermort .dm-iconbtn { width:28px; height:28px; border-radius:7px; border:1px solid var(--dm-line); background:var(--dm-panel); display:inline-flex; align-items:center; justify-content:center; color:var(--dm-mut); cursor:pointer; vertical-align:middle }
+.dockermort .dm-iconbtn:hover { color:var(--dm-accent); border-color:var(--dm-accent); background:var(--dm-accent-soft) }
+.dockermort .dm-iconbtn[disabled] { opacity:.4; pointer-events:none }
+
+/* tables */
+.dockermort .dm-tablewrap { overflow-x:auto; -webkit-overflow-scrolling:touch }
+.dockermort table.dm-table { width:100%; border-collapse:collapse; min-width:760px }
+.dockermort .dm-table th { text-align:left; font-size:10px; letter-spacing:.07em; text-transform:uppercase; color:var(--dm-mut); padding:7px 12px; border-bottom:1px solid var(--dm-line); white-space:nowrap }
+.dockermort .dm-table td { padding:8px 12px; border-bottom:1px solid var(--dm-line); vertical-align:middle; font-size:12px }
+.dockermort .dm-table tbody tr:last-child td { border-bottom:0 }
+.dockermort .dm-table tbody tr:hover { background:var(--dm-soft) }
+.dockermort .dm-table tr.dm-unused td { background:var(--dm-warn-bg) }
+.dockermort .dm-table tr.dm-unused:hover td { background:#fdf1d6 }
+
+/* pills & chips */
+.dockermort .dm-pill { display:inline-flex; align-items:center; gap:5px; font-size:10px; font-weight:600; padding:2px 9px; border-radius:999px; white-space:nowrap }
+.dockermort .dm-pill-ok { background:var(--dm-ok-bg); color:var(--dm-ok); border:1px solid var(--dm-ok-line) }
+.dockermort .dm-pill-warn { background:var(--dm-warn-bg); color:var(--dm-warn); border:1px solid var(--dm-warn-line) }
+.dockermort .dm-pill-off { background:var(--dm-soft); color:var(--dm-mut); border:1px solid var(--dm-line) }
+.dockermort .dm-pill-red { background:var(--dm-bad-bg); color:var(--dm-bad); border:1px solid var(--dm-bad-line) }
+.dockermort .dm-pill i { width:6px; height:6px; border-radius:50%; background:currentColor; display:inline-block }
+
+.dockermort .dm-chip { display:inline-block; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:10px; color:var(--dm-accent); background:var(--dm-accent-soft); border:1px solid var(--dm-line); border-radius:6px; padding:1px 7px; margin:1px 2px 1px 0; text-decoration:none; white-space:nowrap }
+.dockermort .dm-chip:hover { border-color:var(--dm-accent) }
+
+.dockermort .dm-mono { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:11px; font-variant-numeric:tabular-nums }
+.dockermort .dm-sub { font-size:10px; color:var(--dm-mut); font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; margin-top:2px }
+.dockermort .dm-dim { color:var(--dm-mut) }
+
+/* toolbar/statusbar */
+.dockermort .dm-statusbar { display:flex; align-items:center; gap:12px; background:var(--dm-panel); border:1px solid var(--dm-line); border-radius:12px; box-shadow:var(--dm-shadow); padding:10px 14px; margin:2px 0 14px; flex-wrap:wrap }
+.dockermort .dm-dot { width:8px; height:8px; border-radius:50%; background:var(--dm-ok); display:inline-block; box-shadow:0 0 0 3px var(--dm-ok-bg) }
+.dockermort .dm-dot.down { background:var(--dm-bad); box-shadow:0 0 0 3px var(--dm-bad-bg) }
+
+/* batch bar */
+.dockermort .dm-batchbar { display:flex; align-items:center; gap:8px; padding:9px 14px; border-top:1px solid var(--dm-line); background:var(--dm-soft); font-size:11px; color:var(--dm-mut); flex-wrap:wrap }
+.dockermort .dm-sel-n { font-weight:700; color:var(--dm-accent) }
+.dockermort .dm-hint { margin-left:auto; color:var(--dm-mut); font-size:10.5px; opacity:.85 }
+
+/* misc */
+.dockermort input[type=text].dm-inp, .dockermort select.dm-inp { font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; border:1px solid var(--dm-line); border-radius:8px; padding:6px 10px; background:var(--dm-panel); color:var(--dm-ink); outline:none }
+.dockermort input[type=text].dm-inp:focus, .dockermort select.dm-inp:focus { border-color:var(--dm-accent); box-shadow:0 0 0 3px var(--dm-accent-soft) }
+.dockermort input.dm-chk { accent-color:var(--dm-accent); width:14px; height:14px; cursor:pointer }
+.dockermort input.dm-chk:disabled { cursor:not-allowed }
+.dockermort .dm-link { color:var(--dm-accent); text-decoration:none }
+.dockermort .dm-link:hover { text-decoration:underline }
+.dockermort .dm-callout { display:flex; align-items:center; gap:8px; font-size:11px; color:var(--dm-warn); background:var(--dm-warn-bg); border:1px solid var(--dm-warn-line); border-radius:8px; padding:8px 12px; margin-bottom:12px; flex-wrap:wrap }
+.dockermort .dm-callout a { color:var(--dm-accent) }
+
+@media (max-width: 700px) {
+	.dockermort .dm-table { min-width:640px }
+	.dockermort .dm-panel-h { padding:8px 12px }
+}
+
+/* ===== 两栏配置页 ===== */
+.dockermort .dm-cols { display:grid; grid-template-columns: minmax(0,1.75fr) minmax(260px,1fr); gap:14px; align-items:start }
+@media (max-width: 980px) { .dockermort .dm-cols { grid-template-columns: 1fr } }
+.dockermort .dm-formrow { display:grid; grid-template-columns:150px 1fr; gap:12px; padding:8px 0; border-bottom:1px solid var(--dm-line); align-items:start }
+.dockermort .dm-formrow:last-child { border-bottom:0 }
+@media (max-width: 700px) { .dockermort .dm-formrow { grid-template-columns:1fr; gap:4px } }
+.dockermort .dm-flabel { font-size:11.5px; color:var(--dm-mut); padding-top:6px }
+.dockermort .dm-flabel small { display:block; font-size:9.5px; color:var(--dm-mut); opacity:.75; margin-top:2px; line-height:1.5 }
+.dockermort .dm-hint { font-size:10px; color:var(--dm-mut); margin-top:4px }
+.dockermort .dm-warn-text { color:#b45309; font-size:10px; margin-top:4px }
+@media (prefers-color-scheme: dark) { .dockermort .dm-warn-text { color:#e8c558 } }
+.dockermort .dm-kv { display:flex; justify-content:space-between; gap:12px; padding:7px 0; border-bottom:1px solid var(--dm-line); font-size:11.5px }
+.dockermort .dm-kv:last-child { border-bottom:0 }
+.dockermort .dm-kv .k { color:var(--dm-mut) }
+.dockermort .dm-kv .v { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:11px; text-align:right; word-break:break-all }
+.dockermort .dm-savebar { display:flex; gap:8px; justify-content:flex-end; padding:10px 14px; border-top:1px solid var(--dm-line); background:var(--dm-soft) }
+.dockermort .dm-switch { width:36px;height:20px;border-radius:999px;background:var(--dm-line);position:relative;display:inline-block;cursor:pointer;border:none;vertical-align:middle;transition:background .15s;padding:0 }
+.dockermort .dm-switch.on { background:var(--dm-accent) }
+.dockermort .dm-switch::after { content:"";position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .15s;box-shadow:0 1px 2px rgba(0,0,0,.3) }
+.dockermort .dm-switch.on::after { left:18px }
+.dockermort .dm-chip-row { display:flex; gap:6px; flex-wrap:wrap; align-items:center }
+.dockermort .dm-chip-x { display:inline-flex; align-items:center; gap:6px; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:10px; background:var(--dm-accent-soft); border:1px solid var(--dm-line); color:var(--dm-ink); border-radius:6px; padding:2px 6px 2px 8px }
+.dockermort .dm-chip-x b { cursor:pointer; color:var(--dm-mut); font-weight:700 }
+.dockermort .dm-chip-x b:hover { color:var(--dm-bad) }
+.dockermort .dm-chip-dim { opacity:.65 }
+.dockermort .dm-addbtn { font-size:11px; padding:2px 10px }
+.dockermort .dm-diritem { padding:5px 10px; cursor:pointer; border-bottom:1px solid var(--dm-line); font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:11px }
+.dockermort .dm-diritem:hover { background:var(--dm-accent-soft) }
+.dockermort .dm-diritem.up { color:var(--dm-accent); font-weight:600 }
+
+/* 容器详情 tabs */
+.dockermort .dm-tabs{display:flex;gap:2px;border-bottom:2px solid var(--dm-line);margin:2px 0 12px}
+.dockermort .dm-tab{font:inherit;font-size:12px;padding:7px 16px;border:none;background:transparent;color:var(--dm-mut);cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-2px}
+.dockermort .dm-tab:hover{color:var(--dm-ink)}
+.dockermort .dm-tab.on{color:var(--dm-accent);font-weight:600;border-bottom-color:var(--dm-accent)}
+
+/* argon 兼容: 避免与 argon 的 .danger 工具类撞名 */
+.dockermort .dm-iconbtn.dm-danger { color:#b4540a; border-color:#ecd9d2 }
+.dockermort .dm-iconbtn.dm-danger:hover { color:#c8402e; border-color:#e0b3ac; background:#fdf3f1 }
+.dockermort .dm-iconbtn { width:36px; height:36px; color:#2f3a4d; border-color:#d3d7de; border-radius:9px; padding:7px }
+.dockermort .dm-iconbtn svg { width:100%; height:100%; display:block }
+.dockermort .dm-iconbtn.dm-wide { width:auto; padding:0 9px; font-size:10.5px; font-weight:700 }
+.dockermort .dm-chip-dim { color:#98a2b3; background:transparent; border-color:#e3e6ea }
+.dockermort .dm-iconbtn.dm-wide { font-size:11px; padding:0 10px }
+

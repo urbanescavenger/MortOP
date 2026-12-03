@@ -4,29 +4,6 @@
 'require ui';
 'require fs';
 
-// shared compact table styling (passwall-style density)
-var COMPACT_CSS = '.dockermort .cbi-section { overflow-x:auto; -webkit-overflow-scrolling:touch; }'
-	+ '.dockermort table.table { width:100%; min-width:640px; table-layout:auto; }'
-	+ '.dockermort table.table td, .dockermort table.table th {'
-	+ '  padding:3px 8px !important; font-size:12px !important; vertical-align:middle;'
-	+ '  white-space:nowrap;'
-	+ '}'
-	+ '.dockermort .cbi-button { padding:1px 8px !important; font-size:11px !important; line-height:1.6 !important; }'
-	+ '.dockermort h2 { margin:0.5em 0 0.6em; font-size:18px; }'
-	+ '.dockermort h3 { margin:0.2em 0; font-size:15px; }'
-	+ '.dockermort .md-label { display:inline-block; width:170px; padding-top:6px; vertical-align:top; opacity:.85; }'
-	+ '.dockermort .md-input { width:420px; max-width:60vw; font-family:monospace; font-size:12px; }'
-	+ '.dockermort .md-hint { font-size:11px; opacity:.6; margin-top:2px; }'
-	+ '.dockermort .md-warn { color:#c0504d; }'
-	+ '@media (max-width: 700px) {'
-	+ '  .dockermort table.table td, .dockermort table.table th { padding:3px 6px !important; font-size:11px !important; }'
-	+ '  .dockermort table.table { min-width:560px; }'
-	+ '  .dockermort h2 { font-size:16px; }'
-	+ '}';
-	+ '.dockermort .md-dir { padding:5px 10px; cursor:pointer; border-bottom:1px solid rgba(128,128,128,.15); font-family:monospace; font-size:12px; }'
-	+ '.dockermort .md-dir:hover { background: rgba(128,128,128,.15); }'
-	+ '.dockermort .md-dir.up { color:#3b6fd6; font-weight:600; }';
-
 var callStatus    = rpc.declare({ object: 'dockermort', method: 'status',         expect: {} });
 var callFix       = rpc.declare({ object: 'dockermort', method: 'docker0_fix',    expect: {} });
 var callAutoStart = rpc.declare({ object: 'dockermort', method: 'set_auto_start', params: [ 'enabled' ], expect: {} });
@@ -78,31 +55,18 @@ function notify(msg, level) {
 	ui.addNotification(null, E('p', {}, msg), level || 'info');
 }
 
-function badge(ok, yes, no) {
-	return E('span', {
-		style: 'display:inline-block;padding:2px 10px;border-radius:10px;font-size:12px;color:#fff;background:' + (ok ? '#2e9e5b' : '#c0504d')
-	}, ok ? yes : no);
-}
-
-function row(label, valueNode) {
-	return E('tr', { 'class': 'tr' }, [
-		E('td', { 'class': 'td left', style: 'width:220px;font-weight:bold' }, label),
-		E('td', { 'class': 'td left' }, [ valueNode ])
-	]);
-}
-
 function addDynRow(containerId, value, placeholder) {
 	var c = document.getElementById(containerId);
 	var rowEl = E('div', { style: 'display:flex;gap:6px;margin-bottom:4px' }, [
 		E('input', {
-			type: 'text', 'class': 'cbi-input-text md-input',
-			style: 'font-family:monospace;font-size:12px',
+			type: 'text', 'class': 'dm-inp',
+			style: 'width:100%',
 			placeholder: placeholder || '',
 			value: value || ''
 		}),
 		E('button', {
-			'class': 'btn cbi-button cbi-button-negative',
-			style: 'padding:0 10px;height:26px',
+			'class': 'dm-btn dm-btn-danger',
+			style: 'padding:0 12px',
 			click: function() { c.removeChild(rowEl); }
 		}, '×')
 	]);
@@ -131,17 +95,15 @@ function fillList(containerId, items, placeholder) {
 		addDynRow(containerId, '', placeholder);
 }
 
-function listField(label, containerId, placeholder, hint) {
-	return E('div', { style: 'margin-bottom:8px' }, [
-		E('span', { 'class': 'md-label' }, label),
-		E('div', { style: 'display:inline-block;vertical-align:top;min-width:420px' }, [
+function listField(label, hint, containerId, placeholder, addLabel) {
+	return E('div', { 'class': 'dm-formrow' }, [
+		E('div', { 'class': 'dm-flabel' }, [ label, hint ? E('small', {}, hint) : E('span') ]),
+		E('div', {}, [
 			E('div', { id: containerId }),
 			E('button', {
-				'class': 'btn cbi-button cbi-button-neutral',
-				style: 'font-size:11px;padding:1px 10px;margin-top:2px',
+				'class': 'dm-btn dm-addbtn', style: 'margin-top:4px',
 				click: function() { addDynRow(containerId, '', placeholder); }
-			}, '+ 添加'),
-			hint ? E('div', { 'class': 'md-hint' }, hint) : E('span')
+			}, '+ ' + (addLabel || '添加'))
 		])
 	]);
 }
@@ -160,56 +122,60 @@ return view.extend({
 		this.status = status || {};
 		var s = this.status;
 
-		// ---- dockerd 服务 section
-		var autoStartBtn = E('button', {
-			'class': 'btn cbi-button ' + (s.auto_start ? 'cbi-button-negative' : 'cbi-button-positive'),
-			click: function() { self.toggleAutoStart(); }
-		}, s.auto_start ? '开机自启:已启用(点击关闭)' : '开机自启:已关闭(点击启用)');
+		// ---- docker0 状态（侧栏）
+		var d0 = s.docker0 || {};
+		var d0ok = !!(d0.present && d0.up && d0.addr);
+		var linkNode = d0.up
+				? (d0.carrier !== false
+					? E('span', { class: 'dm-pill dm-pill-ok' }, [ E('i'), 'UP · 有载波' ])
+					: E('span', { class: 'dm-pill dm-pill-warn' }, [ E('i'), 'UP · 无载波(空闲)' ]))
+				: E('span', { class: 'dm-pill dm-pill-red' }, [ E('i'), 'DOWN / 无 IP' ]);
+		var d0StatusRows = [
+			kvRow('网桥存在', d0.present
+				? E('span', { class: 'dm-pill dm-pill-ok' }, [ E('i'), '是' ])
+				: E('span', { class: 'dm-pill dm-pill-red' }, [ E('i'), '否（netifd 未创建）' ])),
+			kvRow('链路状态', linkNode)
+		];
+		d0StatusRows.push(kvRow('IPv4 地址', d0.addr ? E('code', {}, d0.addr) : E('span', { style: 'color:var(--dm-bad)' }, '无')));
+		d0StatusRows.push(kvRow('挂载 veth', String(d0.veths != null ? d0.veths : '—')));
 
-		var daemonTable = E('table', { 'class': 'table cbi-section-table' }, [
-			row('运行状态', s.running ? badge(true, '运行中', '') : badge(false, '', '未运行')),
-			row('版本', s.version || '—'),
-			row('数据目录', E('code', {}, s.data_root || '—')),
-			row('开机自启', autoStartBtn)
-		]);
+		var d0FixArea = d0ok
+			? E('div', { style: 'margin-top:10px;color:var(--dm-ok);font-size:11px' }, '✓ docker0 状态正常，无需修复（空桥无载波属正常）')
+			: E('button', {
+				'class': 'dm-btn dm-btn-pri', style: 'margin-top:10px',
+				click: function() { self.fixDocker0(); }
+			}, '修复 docker0（补 IP + 拉起链路）');
 
-		// ---- 全局配置 section (editable)
-		var fDataRoot = E('input', { 'class': 'cbi-input-text md-input', id: 'md-dataroot', placeholder: '/opt/docker/', style: 'width:320px;max-width:48vw' });
+		// ---- bip 警告（与侧栏同源，字段上方就近提示）
+		var docker0Warn = null;
+		if (!d0ok) {
+			var d0state = !d0.present ? '不存在' : (d0.up ? '存在但未配置地址' : '存在但 DOWN');
+			docker0Warn = E('div', { 'class': 'dm-warn-text' },
+				'⚠ 未检测到可用的 docker0（' + d0state + '），使用默认 bridge 的容器会异常，可到右侧修复。');
+		}
+
+		// ---------- 全局配置表单 ----------
+		var fDataRoot = E('input', { 'class': 'dm-inp', id: 'md-dataroot', placeholder: '/opt/docker/', style: 'flex:1' });
 		var fDataRootBrowse = E('button', {
-			'class': 'cbi-button cbi-button-action',
-			style: 'margin-left:6px;vertical-align:middle',
+			'class': 'dm-btn',
 			click: function() { self.browseDir(fDataRoot.value); }
 		}, '浏览…');
-		var d0 = s.docker0 || {};
-		var docker0ok = !!(d0.present && d0.up && d0.addr);
-		var fBipSelect = E('select', { 'class': 'cbi-input-select', id: 'md-bip-select' });
-		var fBip = E('input', { 'class': 'cbi-input-text md-input', id: 'md-bip', placeholder: '172.17.0.1/16', style: 'display:none;margin-top:4px' });
+
+		var fBipSelect = E('select', { 'class': 'dm-inp', id: 'md-bip-select', style: 'width:100%' });
+		var fBip = E('input', { 'class': 'dm-inp', id: 'md-bip', placeholder: '172.17.0.1/16', style: 'display:none;margin-top:4px' });
 		fBipSelect.addEventListener('change', function() {
-			fBip.style.display = fBipSelect.value === '__custom__' ? 'inline-block' : 'none';
+			fBip.style.display = fBipSelect.value === '__custom__' ? 'block' : 'none';
 		});
-		var docker0Warn = null;
-		if (!docker0ok) {
-			var d0state = !d0.present ? '不存在' : (d0.up ? '存在但未配置地址' : '存在但 DOWN');
-			docker0Warn = E('div', {
-				style: 'margin-top:6px;padding:6px 10px;border:1px solid rgba(200,80,60,.5);border-radius:6px;background:rgba(200,80,60,.1);font-size:12px'
-			}, [
-				E('strong', {}, '⚠ 未检测到可用的 docker0(' + d0state + ')'),
-				E('span', {}, ' —— 使用默认 bridge 网络的容器会全部异常。'),
-				E('button', {
-					'class': 'btn cbi-button cbi-button-apply',
-					style: 'margin-left:8px;font-size:11px;padding:1px 10px',
-					click: function() { self.fixDocker0(); }
-				}, '修复 docker0')
-			]);
-		}
-		var fLog = E('select', { 'class': 'cbi-input-select', id: 'md-loglevel' }, [
+
+		var fLog = E('select', { 'class': 'dm-inp', id: 'md-loglevel', style: 'width:100%' }, [
 			E('option', { value: 'debug' }, 'debug'),
 			E('option', { value: 'info' }, 'info'),
 			E('option', { value: 'warn', selected: 'selected' }, 'warn'),
 			E('option', { value: 'error' }, 'error'),
 			E('option', { value: 'fatal' }, 'fatal')
 		]);
-		var fStorage = E('select', { 'class': 'cbi-input-select', id: 'md-storage' }, [
+
+		var fStorage = E('select', { 'class': 'dm-inp', id: 'md-storage', style: 'width:100%' }, [
 			E('option', { value: '' }, '(默认 overlay2)'),
 			E('option', { value: 'overlay2' }, 'overlay2'),
 			E('option', { value: 'fuse-overlayfs' }, 'fuse-overlayfs'),
@@ -217,108 +183,83 @@ return view.extend({
 			E('option', { value: 'btrfs' }, 'btrfs'),
 			E('option', { value: 'zfs' }, 'zfs')
 		]);
-		var fIpt = E('input', { type: 'checkbox', id: 'md-iptables' });
-		var fIpt6 = E('input', { type: 'checkbox', id: 'md-ip6tables' });
 
-		var globalSection = E('div', { 'class': 'cbi-section' }, [
-			E('h3', {}, '全局配置'),
-			E('p', { style: 'opacity:.75;margin-top:0' }, '对应 /etc/config/dockerd(uci 的 dockerd.globals),修改后需重启 dockerd 生效。'),
+		var fIpt = E('input', { type: 'checkbox', id: 'md-iptables', 'class': 'dm-chk' });
+		var fIpt6 = E('input', { type: 'checkbox', id: 'md-ip6tables', 'class': 'dm-chk' });
 
-			E('div', { style: 'margin-bottom:8px' }, [
-				E('span', { 'class': 'md-label' }, '数据目录'),
-				E('div', { style: 'display:inline-block;vertical-align:top' }, [
-				E('span', { style: 'display:inline-flex' }, [ fDataRoot, fDataRootBrowse ]),
-					E('div', { 'class': 'md-hint md-warn' }, '改了不会自动迁移数据:需先停 dockerd,把旧目录整体 mv 到新路径再启动,否则 dockerd 会看到一个空目录(容器/镜像全部“消失”)')
+		var formPanel = E('div', { 'class': 'dm-panel' }, [
+			E('div', { 'class': 'dm-panel-h' }, [ E('span', { 'class': 't' }, [ '全局配置', E('small', {}, '对应 /etc/config/dockerd，保存后可选重启生效') ]) ]),
+			E('div', { 'class': 'dm-panel-b' }, [
+				E('div', { 'class': 'dm-formrow' }, [
+					E('div', { 'class': 'dm-flabel' }, [ '数据目录', E('small', {}, '改了不会自动迁移数据') ]),
+					E('div', {}, [
+						E('div', { style: 'display:flex;gap:6px' }, [ fDataRoot, fDataRootBrowse ]),
+						E('div', { 'class': 'dm-warn-text' }, '⚠ 需先停 dockerd 把旧目录整体 mv 到新路径再启动，否则容器/镜像会“消失”。')
+					])
+				]),
+				E('div', { 'class': 'dm-formrow' }, [
+					E('div', { 'class': 'dm-flabel' }, [ '默认网桥 bip', E('small', {}, '已自动排除被占用的网段') ]),
+					E('div', {}, [ fBipSelect, fBip,
+						E('div', { 'class': 'dm-hint' }, 'docker0 的地址段，默认 172.17.0.1/16；选“不设置”则不写入配置'),
+						docker0Warn || E('span')
+					])
+				]),
+				E('div', { 'class': 'dm-formrow' }, [
+					E('div', { 'class': 'dm-flabel' }, [ '日志级别' ]),
+					E('div', {}, [ fLog ])
+				]),
+				E('div', { 'class': 'dm-formrow' }, [
+					E('div', { 'class': 'dm-flabel' }, [ '存储驱动' ]),
+					E('div', {}, [ fStorage ])
+				]),
+				listField('DNS', '容器内使用的 DNS', 'md-dns-list', '192.168.31.158'),
+				listField('Registry 镜像', '每个镜像一个地址，必须 http(s):// 开头；留空 = 直连', 'md-mirrors-list', 'https://hub-mirror.c.163.com', '添加镜像'),
+				listField('客户端连接', 'sock 之外一般不用动；tcp://0.0.0.0:2375 等于把控制权交给局域网，慎用', 'md-hosts-list', 'unix:///var/run/docker.sock', '添加地址'),
+				E('div', { 'class': 'dm-formrow' }, [
+					E('div', { 'class': 'dm-flabel' }, [ '防火墙' ]),
+					E('div', { style: 'padding-top:6px' }, [
+						E('label', { style: 'margin-right:16px' }, [ fIpt, ' iptables' ]),
+						E('label', {}, [ fIpt6, ' ip6tables' ])
+					])
 				])
 			]),
-			E('div', { style: 'margin-bottom:8px' }, [
-				E('span', { 'class': 'md-label' }, '默认网桥 bip'),
-				E('div', { style: 'display:inline-block;vertical-align:top' }, [
-					E('div', {}, [ fBipSelect ]),
-					fBip,
-					E('div', { 'class': 'md-hint' }, 'docker0 的地址段,默认 172.17.0.1/16;选“不设置”则不写入配置'),
-					docker0Warn || E('span')
-				])
-			]),
-			E('div', { style: 'margin-bottom:8px' }, [
-				E('span', { 'class': 'md-label' }, '日志级别'),
-				fLog
-			]),
-			E('div', { style: 'margin-bottom:8px' }, [
-				E('span', { 'class': 'md-label' }, '存储驱动'),
-				fStorage
-			]),
-			E('div', { style: 'margin-bottom:8px' }, [
-				E('span', { 'class': 'md-label' }, 'DNS'),
-				E('div', { style: 'display:inline-block;vertical-align:top;min-width:420px' }, [
-					E('div', { id: 'md-dns-list' }),
-					E('button', {
-						'class': 'btn cbi-button cbi-button-neutral',
-						style: 'font-size:11px;padding:1px 10px;margin-top:2px',
-						click: function() { addDynRow('md-dns-list', '', '192.168.31.158'); }
-					}, '+ 添加')
-				])
-			]),
-			listField('Registry 镜像', 'md-mirrors-list', 'https://hub-mirror.c.163.com', '每个镜像一个地址,必须 http(s):// 开头;留空 = 不使用镜像'),
-			listField('客户端连接', 'md-hosts-list', 'unix:///var/run/docker.sock',
-				'sock 之外一般不用动;加 tcp://0.0.0.0:2375 等于把 docker 控制权交给整个局域网,务必谨慎'),
-			E('div', { style: 'margin-bottom:8px' }, [
-				E('span', { 'class': 'md-label' }, '防火墙'),
-				E('label', { style: 'display:inline-block;margin-right:14px' }, [ fIpt, ' iptables' ]),
-				E('label', { style: 'display:inline-block' }, [ fIpt6, ' ip6tables' ])
-			]),
-
-			E('div', { style: 'margin-top:10px' }, [
-				E('button', {
-					'class': 'btn cbi-button cbi-button-neutral',
-					click: function() { self.saveConfig(false); }
-				}, '仅保存'),
-				E('button', {
-					'class': 'btn cbi-button cbi-button-apply',
-					style: 'margin-left:8px',
-					click: function() { self.saveConfig(true); }
-				}, '保存并重启 dockerd')
+			E('div', { 'class': 'dm-savebar' }, [
+				E('button', { 'class': 'dm-btn', click: function() { self.saveConfig(false); } }, '仅保存'),
+				E('button', { 'class': 'dm-btn dm-btn-pri', click: function() { self.saveConfig(true); } }, '保存并重启 dockerd')
 			])
 		]);
 
-		// ---- docker0 section
-		var d = s.docker0 || {};
-		var d0Rows = [
-			row('网桥存在', d.present ? badge(true, '是', '') : badge(false, '', '否(netifd 未创建)')),
-			row('链路状态', d.up ? (d.carrier !== false
-				? badge(true, 'UP(有载波)', '')
-				: E('span', { style: 'color:#c8a020' }, 'UP · 无载波(空闲,无容器接入)'))
-				: badge(false, '', 'DOWN / 无 IP')),
-			row('IPv4 地址', d.addr ? E('code', {}, d.addr) : E('span', { style: 'color:#c0504d' }, '无(缺少 172.17.0.1/16)')),
-			row('挂载的 veth 数', String(d.veths != null ? d.veths : '—'))
-		];
-		var d0Table = E('table', { 'class': 'table cbi-section-table' }, d0Rows);
+		// ---------- 右栏：dockerd 服务 ----------
+		var svcPanel = E('div', { 'class': 'dm-panel' }, [
+			E('div', { 'class': 'dm-panel-h' }, [ E('span', { 'class': 't' }, 'dockerd 服务') ]),
+			E('div', { 'class': 'dm-panel-b' }, [
+				kvRow('运行状态', s.running
+					? E('span', {}, [ E('span', { 'class': 'dm-dot', style: 'margin-right:6px' }), '运行中' ])
+					: E('span', {}, [ E('span', { 'class': 'dm-dot down', style: 'margin-right:6px' }), '已停止' ])),
+				kvRow('版本', s.version || '—'),
+				kvRow('数据目录', s.data_root || '—'),
+				kvRow('开机自启', E('button', {
+					'class': 'dm-switch' + (s.auto_start ? ' on' : ''),
+					'aria-label': '开机自启',
+					click: function() { self.toggleAutoStart(); }
+				}))
+			])
+		]);
 
-		var fixBtn = E('button', {
-			'class': 'btn cbi-button cbi-button-apply',
-			style: 'margin-top:8px',
-			click: function() { self.fixDocker0(); }
-		}, '修复 docker0(补 IP + 拉起链路)');
+		var docker0Panel = E('div', { 'class': 'dm-panel' }, [
+			E('div', { 'class': 'dm-panel-h' }, [ E('span', { 'class': 't' }, [ 'docker0 默认桥', E('small', {}, '25.12 · netifd') ]) ]),
+			E('div', { 'class': 'dm-panel-b' }, d0StatusRows.concat([ d0FixArea ]))
+		]);
 
-		// fill the form once backend answers
+		// fill the bip select once backend answers
 		this.loadConfig();
 
-		return E('div', { 'class': 'dockermort cbi-map' }, [ E('style', {}, COMPACT_CSS),
-			E('h2', {}, 'Docker 配置'),
-
-			globalSection,
-
-			E('div', { 'class': 'cbi-section' }, [
-				E('h3', {}, 'dockerd 服务'),
-				daemonTable
-			]),
-
-			E('div', { 'class': 'cbi-section' }, [
-				E('h3', {}, 'docker0 默认桥'),
-				E('p', { style: 'opacity:.75;margin-top:0' },
-					'25.12 下 docker0 由 netifd 创建,曾出现"桥在但 IP/veth 全丢"导致默认 bridge 网络容器全挂的问题。此处可快速查看与修复。'),
-				d0Table,
-				fixBtn
+		return E('div', { 'class': 'dockermort' }, [
+			E('link', { 'rel': 'stylesheet', 'href': L.resource('dockermort/dockermort.css') + '?v=20261204c' }),
+			E('h2', { style: 'margin:0.4em 0 0.5em;font-size:18px' }, '配置'),
+			E('div', { 'class': 'dm-cols' }, [
+				E('div', {}, [ formPanel ]),
+				E('div', {}, [ svcPanel, docker0Panel ])
 			])
 		]);
 	},
@@ -334,9 +275,11 @@ return view.extend({
 			}).catch(function() {
 				rebuildBipOptions(document.getElementById('md-bip-select'), [], cfg.bip || '');
 			});
-			var setV = function(id, val) { var el = document.getElementById(id); if (el) el.value = val || ''; };
+			var setV = function(id, val) {
+				var el = document.getElementById(id);
+				if (el) el.value = val || '';
+			};
 			setV('md-dataroot', cfg.data_root);
-
 			var sel = document.getElementById('md-loglevel');
 			if (sel) sel.value = cfg.log_level || 'warn';
 			var sel2 = document.getElementById('md-storage');
@@ -378,37 +321,32 @@ return view.extend({
 		var cfg = this.collectConfig();
 		var orig = this.cfgOriginal || {};
 		var dataRootChanged = (cfg.data_root != (orig.data_root || '')) && !!orig.data_root;
-
 		var warn = [];
 		if (dataRootChanged)
-			warn.push('⚠ 数据目录将从 ' + orig.data_root + ' 改为 ' + cfg.data_root + '。不会自动迁移数据:必须先停 dockerd,把旧目录整体 mv 到新路径再启动,否则 dockerd 会看到空目录、所有容器/镜像"消失"。');
+			warn.push('⚠ 数据目录将从 ' + orig.data_root + ' 改为 ' + cfg.data_root + '。不会自动迁移数据：必须先停 dockerd，把旧目录整体 mv 到新路径再启动，否则 dockerd 会看到空目录、所有容器/镜像"消失"。');
 		if (andRestart)
-			warn.push('保存后会立即重启 dockerd:所有容器短暂停止(unless-stopped 会自动拉起)。');
-
+			warn.push('保存后会立即重启 dockerd：所有容器短暂停止（unless-stopped 会自动拉起）。');
 		var doSave = function() {
 			callConfigSet(cfg).then(function(res) {
 				res = res || {};
-				if (!res.ok) {
-					notify('保存失败: ' + (res.error || res.output || ''), 'danger');
-					return;
-				}
+				if (!res.ok) { notify('保存失败: ' + (res.error || res.output || ''), 'danger'); return; }
 				if (andRestart) {
-					notify('已保存,正在重启 dockerd…', 'info');
+					notify('已保存，正在重启 dockerd…', 'info');
 					callDockerd('restart').then(function(r2) {
 						r2 = r2 || {};
 						notify(r2.ok ? 'dockerd 已重启' : ('重启可能失败: ' + (r2.output || r2.error || '')), r2.ok ? 'info' : 'danger');
 						setTimeout(function() { window.location.reload(); }, 2000);
 					});
 				} else {
-					notify('已保存(需重启 dockerd 生效)', 'info');
+					notify('已保存（需重启 dockerd 生效）', 'info');
 					self.loadConfig();
 				}
-			}).catch(function(e) { notify(String(e), 'danger'); });
+			}).catch(function(e) { notify('保存失败: ' + e, 'danger'); });
 		};
 
 		if (warn.length) {
 			ui.showModal('确认保存', [
-				E('div', {}, warn.map(function(w) { return E('p', { style: 'color:#c8a020' }, w); })),
+				E('div', {}, warn.map(function(w) { return E('p', { style: 'color:#b45309' }, w); })),
 				E('div', { 'class': 'right' }, [
 					E('button', { 'class': 'btn', click: ui.hideModal }, '取消'),
 					E('button', {
@@ -426,14 +364,13 @@ return view.extend({
 	browseDir: function(startPath) {
 		var self = this;
 		var pathBox = E('input', {
-			type: 'text', 'class': 'cbi-input-text',
+			'class': 'dm-inp',
 			style: 'width:100%;font-family:monospace;margin-bottom:8px'
 		});
 		var listBox = E('div', {
-			style: 'border:1px solid rgba(128,128,128,.35);border-radius:4px;max-height:340px;overflow:auto;min-width:420px;margin-bottom:8px'
+			style: 'border:1px solid var(--dm-line);border-radius:8px;max-height:340px;overflow:auto;min-width:420px;margin-bottom:8px'
 		});
 		var cur = (startPath && startPath.charAt(0) === '/') ? startPath.replace(/\/+$/, '') || '/' : '/';
-
 		function joinPath(base, name) {
 			return (base === '/' ? '' : base) + '/' + name;
 		}
@@ -444,23 +381,23 @@ return view.extend({
 			fs.list(path).then(function(entries) {
 				if (path !== '/') {
 					listBox.appendChild(E('div', {
-						'class': 'md-dir up',
+						'class': 'dm-diritem up',
 						click: function() { render(path.replace(/\/[^/]*$/, '') || '/'); }
 					}, '⬅ ..'));
 				}
 				var dirs = (entries || []).filter(function(e) { return e.type === 'directory'; });
 				dirs.sort(function(a, b) { return a.name < b.name ? -1 : (a.name > b.name ? 1 : 0); });
 				if (dirs.length === 0 && path === '/') {
-					listBox.appendChild(E('div', { 'class': 'md-dir', style: 'opacity:.6' }, '(空目录)'));
+					listBox.appendChild(E('div', { 'class': 'dm-diritem', style: 'opacity:.6' }, '(空目录)'));
 				}
 				dirs.forEach(function(d) {
 					listBox.appendChild(E('div', {
-						'class': 'md-dir',
+						'class': 'dm-diritem',
 						click: function() { render(joinPath(path, d.name)); }
 					}, '📁 ' + d.name));
 				});
 			}).catch(function(e) {
-				listBox.appendChild(E('div', { 'class': 'md-dir md-warn' }, '读取失败: ' + e));
+				listBox.appendChild(E('div', { 'class': 'dm-diritem', style: 'color:var(--dm-bad)' }, '读取失败: ' + e));
 			});
 		}
 
@@ -470,7 +407,6 @@ return view.extend({
 				if (p.charAt(0) === '/') render(p.replace(/\/+$/, '') || '/');
 			}
 		});
-
 		ui.showModal('选择数据目录', [
 			pathBox,
 			listBox,
@@ -529,13 +465,10 @@ return view.extend({
 							}
 							ui.showModal('修复结果', [
 								E('pre', {
-									style: 'white-space:pre-wrap;background:#111;color:#d4d4d4;padding:12px;border-radius:4px;font-size:12px;max-height:50vh;overflow:auto'
+									style: 'white-space:pre-wrap;background:#111;color:#d4d4d4;padding:12px;border-radius:4px;font-size:11px;max-height:50vh;overflow:auto'
 								}, [ text ]),
 								E('div', { 'class': 'right' }, [
-									E('button', {
-										'class': 'btn',
-										click: function() { ui.hideModal(); window.location.reload(); }
-									}, '关闭并刷新')
+									E('button', { 'class': 'btn', click: function() { ui.hideModal(); window.location.reload(); } }, '关闭并刷新')
 								])
 							]);
 						}).catch(function(e) { notify(String(e), 'danger'); });
@@ -545,3 +478,7 @@ return view.extend({
 		]);
 	}
 });
+
+function kvRow(label, valueNode) {
+	return E('div', { 'class': 'dm-kv' }, [ E('span', { 'class': 'k' }, label), E('span', { 'class': 'v' }, [ valueNode ]) ]);
+}

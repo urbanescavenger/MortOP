@@ -13,7 +13,8 @@
 					"networks_health",
 					"volumes",
 					"events",
-					"config_get"
+					"config_get",
+					"image_tars"
 				],
 				"file": [
 					"list",
@@ -31,6 +32,14 @@
 					"image_pull",
 					"image_remove",
 					"image_prune",
+					"image_save",
+					"image_load",
+					"image_tar_rm",
+					"image_tag",
+					"image_untag",
+					"network_create",
+					"network_remove",
+					"volume_prune",
 					"docker0_fix",
 					"set_auto_start",
 					"volume_remove",

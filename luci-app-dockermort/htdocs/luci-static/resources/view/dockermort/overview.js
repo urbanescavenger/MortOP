@@ -3,27 +3,51 @@
 'require rpc';
 'require ui';
 
-// shared compact table styling (passwall-style density)
-var COMPACT_CSS = '.dockermort .cbi-section { overflow-x:auto; -webkit-overflow-scrolling:touch; }'
-	+ '.dockermort table.table { width:100%; min-width:640px; table-layout:auto; }'
-	+ '.dockermort table.table td, .dockermort table.table th {'
-	+ '  padding:3px 8px !important; font-size:12px !important; vertical-align:middle;'
-	+ '  white-space:nowrap;'
+// B 风 · 25.12 质感版:扁平卡片 + 细描边 + 系统字体,支持 prefers-color-scheme 深色
+var CSS = ''
+	+ '.dockermort-ov { --dov-ink:#1f2430; --dov-mut:#66707f; --dov-line:#e3e6ea; --dov-panel:#ffffff;'
+	+ '  --dov-accent:#3b6fd6; --dov-ok:#2e9e5b; --dov-danger:#c8402e;'
+	+ '  --dov-shadow:0 1px 2px rgba(16,24,40,.05); }'
+	+ '@media (prefers-color-scheme: dark) {'
+	+ '  .dockermort-ov { --dov-ink:#e3e7ee; --dov-mut:#8b96a8; --dov-line:#2b3240; --dov-panel:#1e242e;'
+	+ '    --dov-accent:#6ea3ff; --dov-ok:#3ddc84; --dov-danger:#ff6f5b;'
+	+ '    --dov-shadow:0 1px 2px rgba(0,0,0,.4); }'
 	+ '}'
-	+ '.dockermort .cbi-button { padding:1px 8px !important; font-size:11px !important; line-height:1.6 !important; }'
-	+ '.dockermort h2 { margin:0.5em 0 0.6em; font-size:18px; }'
-	+ '.dockermort h3 { margin:0.2em 0; font-size:15px; }'
-	+ '.dockermort table.info-table td, .dockermort table.info-table th {'
-	+ '  padding:10px 18px !important; font-size:14px !important; line-height:1.8; white-space:normal;'
+	+ '.dockermort-ov .do-statusbar{display:flex;align-items:center;gap:12px;background:var(--dov-panel);border:1px solid var(--dov-line);border-radius:12px;box-shadow:var(--dov-shadow);padding:10px 14px;margin:2px 0 14px;flex-wrap:wrap}'
+	+ '.dockermort-ov .do-sb-text{flex:1;min-width:180px}'
+	+ '.dockermort-ov .do-sb-t1{font-size:13px;font-weight:600;display:flex;align-items:center;gap:8px;color:var(--dov-ink)}'
+	+ '.dockermort-ov .do-sb-t2{font-size:11px;color:var(--dov-mut);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;margin-top:2px}'
+	+ '.dockermort-ov .do-dot{width:8px;height:8px;border-radius:50%;background:var(--dov-ok);display:inline-block;box-shadow:0 0 0 3px rgba(46,158,91,.18)}'
+	+ '.dockermort-ov .do-dot.down{background:var(--dov-danger);box-shadow:0 0 0 3px rgba(200,64,46,.18)}'
+	+ '.dockermort-ov .do-btn{font:inherit;font-size:12px;border-radius:8px;padding:6px 14px;cursor:pointer;border:1px solid var(--dov-line);background:var(--dov-panel);color:var(--dov-ink)}'
+	+ '.dockermort-ov .do-btn:hover{border-color:var(--dov-accent);color:var(--dov-accent)}'
+	+ '.dockermort-ov .do-btn-primary{background:var(--dov-accent);border-color:var(--dov-accent);color:#fff;font-weight:600}'
+	+ '.dockermort-ov .do-btn-primary:hover{filter:brightness(1.06);color:#fff}'
+	+ '.dockermort-ov .do-btn-danger{color:var(--dov-danger);border-color:var(--dov-danger)}'
+	+ '.dockermort-ov .do-btn-danger:hover{background:var(--dov-danger);color:#fff}'
+	+ '.dockermort-ov .do-cards{display:flex;gap:12px;flex-wrap:wrap;margin:0 0 14px}'
+	+ '.dockermort-ov .do-card{flex:1 1 150px;min-width:150px;display:flex;gap:12px;align-items:center;text-decoration:none;color:inherit;'
+	+ '  background:var(--dov-panel);border:1px solid var(--dov-line);border-radius:12px;padding:14px 16px;box-shadow:var(--dov-shadow);'
+	+ '  transition:border-color .15s ease, transform .15s ease}'
+	+ '.dockermort-ov .do-card:hover{border-color:var(--dov-accent);transform:translateY(-1px)}'
+	+ '.dockermort-ov .do-ico{width:44px;height:44px;border-radius:10px;display:flex;align-items:center;justify-content:center;flex:0 0 auto}'
+	+ '.dockermort-ov .do-i1{background:#e8eefc;color:#3b6fd6}.dockermort-ov .do-i2{background:#e9f7ee;color:#2e9e5b}'
+	+ '.dockermort-ov .do-i3{background:#f2edfb;color:#7c5cd6}.dockermort-ov .do-i4{background:#fdf1e3;color:#c47a12}'
+	+ '@media (prefers-color-scheme: dark) {'
+	+ '  .dockermort-ov .do-i1{background:rgba(59,111,214,.18);color:#8db1ff}.dockermort-ov .do-i2{background:rgba(46,158,91,.16);color:#5fd68d}'
+	+ '  .dockermort-ov .do-i3{background:rgba(124,92,214,.2);color:#b7a3ff}.dockermort-ov .do-i4{background:rgba(196,122,18,.18);color:#eebe6a}'
 	+ '}'
-	+ '.dockermort table.info-table td:first-child { width:36%; font-weight:500; }'
-	+ '.dockermort table.info-table tr:nth-child(even) td { background: rgba(128,128,128,.06); }'
-	+ '.dockermort table.info-table th { font-size:14px !important; text-align:center; }'
-	+ '@media (max-width: 700px) {'
-	+ '  .dockermort table.table td, .dockermort table.table th { padding:3px 6px !important; font-size:11px !important; }'
-	+ '  .dockermort table.table { min-width:560px; }'
-	+ '  .dockermort h2 { font-size:16px; }'
-	+ '}';
+	+ '.dockermort-ov .do-k{font-size:11px;color:var(--dov-mut);letter-spacing:.03em}'
+	+ '.dockermort-ov .do-v{font-size:23px;font-weight:700;letter-spacing:-.01em;line-height:1.2;font-variant-numeric:tabular-nums;color:var(--dov-ink)}'
+	+ '.dockermort-ov .do-v small{font-size:11px;font-weight:500;color:var(--dov-mut)}'
+	+ '.dockermort-ov .do-panel{background:var(--dov-panel);border:1px solid var(--dov-line);border-radius:12px;box-shadow:var(--dov-shadow);overflow:hidden}'
+	+ '.dockermort-ov .do-panel-h{display:flex;align-items:center;justify-content:space-between;padding:10px 16px;border-bottom:1px solid var(--dov-line);font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--dov-mut)}'
+	+ '.dockermort-ov .do-info{width:100%;border-collapse:collapse;font-size:12.5px}'
+	+ '.dockermort-ov .do-info td{padding:8px 16px;border-bottom:1px solid var(--dov-line)}'
+	+ '.dockermort-ov .do-info tr:last-child td{border-bottom:0}'
+	+ '.dockermort-ov .do-info td:first-child{color:var(--dov-mut);width:38%}'
+	+ '.dockermort-ov .do-info td:last-child{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px}'
+	+ '@media (max-width:700px){ .dockermort-ov .do-cards{flex-direction:column} .dockermort-ov .do-info td:first-child{width:44%} }';
 
 var callList     = rpc.declare({ object: 'dockermort', method: 'list',            expect: {} });
 var callImages   = rpc.declare({ object: 'dockermort', method: 'images',          expect: {} });
@@ -42,10 +66,10 @@ function fmtGi(bytes) {
 }
 
 var ICONS = {
-	container: '<svg viewBox="0 0 24 24" width="52" height="52" fill="none" stroke="#3b6fd6" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>',
-	image: '<svg viewBox="0 0 24 24" width="52" height="52" fill="none" stroke="#3b6fd6" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 12 12 17 22 12"/><polyline points="2 17 12 22 22 17"/></svg>',
-	network: '<svg viewBox="0 0 24 24" width="52" height="52" fill="none" stroke="#3b6fd6" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="2.4"/><circle cx="12" cy="5" r="2.4"/><circle cx="12" cy="19" r="2.4"/><circle cx="19" cy="12" r="2.4"/><line x1="7.1" y1="10.9" x2="9.9" y2="6.9"/><line x1="14.1" y1="6.9" x2="16.9" y2="10.9"/><line x1="7.1" y1="13.1" x2="9.9" y2="17.1"/><line x1="14.1" y1="17.1" x2="16.9" y2="13.1"/></svg>',
-	volume: '<svg viewBox="0 0 24 24" width="52" height="52" fill="none" stroke="#3b6fd6" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>'
+	container: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.3 7l8.7 5 8.7-5M12 22V12"/></svg>',
+	image: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 9l9-5 9 5-9 5-9-5z"/><path d="M3 14l9 5 9-5"/></svg>',
+	network: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="5" cy="12" r="2.2"/><circle cx="12" cy="5" r="2.2"/><circle cx="12" cy="19" r="2.2"/><circle cx="19" cy="12" r="2.2"/><path d="M7 10.9l3.2-3.9M13.8 7l3.2 3.9M7 13.1l3.2 3.9M13.8 17l3.2-3.9"/></svg>',
+	volume: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><ellipse cx="12" cy="6" rx="7.5" ry="2.5"/><path d="M4.5 6v12c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5V6"/><path d="M4.5 12c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5"/></svg>'
 };
 
 function rawIcon(svg) {
@@ -54,28 +78,20 @@ function rawIcon(svg) {
 	return tmp.firstChild;
 }
 
-function statCard(iconKey, title, total, used, usedLabel) {
-	var blue = 'color:#3b6fd6', green = 'color:#2e9e5b';
-	return E('div', {
-		style: 'flex:1;min-width:160px;display:flex;align-items:center;gap:14px;padding:16px 18px;border:1px solid rgba(128,128,128,.25);border-radius:10px;background:var(--background-color-high, rgba(128,128,128,.06))'
-	}, [
-		rawIcon(ICONS[iconKey]),
+function statCard(iconKey, tint, title, main, sub, href) {
+	return E('a', { 'class': 'do-card', href: href, title: title }, [
+		E('div', { 'class': 'do-ico ' + tint }, [ rawIcon(ICONS[iconKey]) ]),
 		E('div', {}, [
-			E('div', { style: 'font-weight:700;font-size:16px;margin-bottom:2px' }, title),
-			E('div', { style: 'font-size:13px;opacity:.9' }, [
-				'总计: ', E('span', { style: blue + ';font-weight:700' }, String(total))
-			]),
-			E('div', { style: 'font-size:13px;opacity:.9' }, [
-				(usedLabel || '使用中: '), E('span', { style: green + ';font-weight:700' }, String(used))
-			])
+			E('div', { 'class': 'do-k' }, title),
+			E('div', { 'class': 'do-v' }, [ main, ' ', E('small', {}, sub) ])
 		])
 	]);
 }
 
 function infoRow(label, value) {
-	return E('tr', { 'class': 'tr' }, [
-		E('td', { 'class': 'td', style: 'width:36%;font-weight:600;opacity:.85' }, label),
-		E('td', { 'class': 'td' }, [ E('span', { style: 'font-family:monospace;font-size:12px' }, value) ])
+	return E('tr', {}, [
+		E('td', {}, label),
+		E('td', {}, String(value))
 	]);
 }
 
@@ -113,35 +129,37 @@ return view.extend({
 	render: function() {
 		var self = this;
 
-		var cards = E('div', { style: 'display:flex;gap:12px;flex-wrap:wrap;margin:6px 0 16px' }, [
-			statCard('container', '容器', '…', '…', '运行中: '),
-			statCard('image', '镜像', '…', '…'),
-			statCard('network', '网络', '…', '…'),
-			statCard('volume', '卷标', '…', '…')
+		var stateDot = E('span', { 'class': 'do-dot' });
+		var stateTitle = E('span', {}, 'dockerd …');
+		var stateSub = E('div', { 'class': 'do-sb-t2' }, '读取中…');
+		var statusBar = E('div', { 'class': 'do-statusbar' }, [
+			E('div', { 'class': 'do-sb-text' }, [
+				E('div', { 'class': 'do-sb-t1' }, [ stateDot, stateTitle ]),
+				stateSub
+			]),
+			E('button', {
+				'class': 'do-btn do-btn-primary',
+				click: function() { self.runDockerdAction('restart'); }
+			}, '重启 dockerd'),
+			E('button', {
+				'class': 'do-btn do-btn-danger',
+				click: function() { self.runDockerdAction('stop'); }
+			}, '停止')
 		]);
 
-		var infoTable = E('table', { 'class': 'table info-table', id: 'dockermort-info' }, [
-			E('tbody', {}, [
-				E('tr', { 'class': 'tr table-titles' }, [ E('th', { 'class': 'th', colspan: 2 }, '信息') ])
-			])
+		var cards = E('div', { 'class': 'do-cards' }, [
+			statCard('container', 'do-i1', '容器', '…', '加载中', L.url('admin/services/dockermort/containers')),
+			statCard('image', 'do-i2', '镜像', '…', '加载中', L.url('admin/services/dockermort/images')),
+			statCard('network', 'do-i3', '网络', '…', '加载中', L.url('admin/services/dockermort/networks')),
+			statCard('volume', 'do-i4', '卷标', '…', '加载中', L.url('admin/services/dockermort/volumes'))
 		]);
 
-		function renderInfo(s) {
-			var srv = s.server || {};
-			var rows = [
-				[ 'Docker 版本', srv.Version || s.version || '—' ],
-				[ 'Api 版本', srv.ApiVersion || '—' ],
-				[ 'MinAPI 版本', srv.MinAPIVersion || '—' ],
-				[ 'CPUs', s.cpus ? String(s.cpus) : '—' ],
-				[ '总内存', fmtGi(s.mem_total) ],
-				[ 'Docker 根目录', (s.root_dir || s.data_root || '—') + (s.root_free ? ' (' + fmtGi(s.root_free) + ' 可用)' : '') ],
-				[ '索引服务器地址', s.registry || 'https://index.docker.io/v1/' ],
-				[ 'Registry 镜像', (s.mirrors && s.mirrors.length) ? s.mirrors.join(', ') : '未配置' ]
-			];
-			var tbody = infoTable.querySelector('tbody');
-			while (tbody.rows.length > 1) tbody.deleteRow(1);
-			rows.forEach(function(r) { tbody.appendChild(infoRow(r[0], r[1])); });
-		}
+		var infoBody = E('tbody', {}, [ E('tr', {}, [ E('td', { colspan: 2, style: 'color:var(--dov-mut)' }, '加载中…') ]) ]);
+		var infoTable = E('table', { 'class': 'do-info' }, [ infoBody ]);
+		var infoPanel = E('div', { 'class': 'do-panel' }, [
+			E('div', { 'class': 'do-panel-h' }, [ E('span', {}, '引擎信息') ]),
+			infoTable
+		]);
 
 		Promise.all([
 			callList().catch(function() { return null; }),
@@ -166,30 +184,37 @@ return view.extend({
 			if (vols) { volTotal = vols.length; vols.forEach(function(v) { if (v.in_use) volUsed++; }); }
 
 			cards.replaceChildren(
-				statCard('container', '容器', cList ? cList.length : '?', running, '运行中: '),
-				statCard('image', '镜像', imgTotal, imgUsed),
-				statCard('network', '网络', netTotal, netUsed),
-				statCard('volume', '卷标', volTotal, volUsed)
+				statCard('container', 'do-i1', '容器', String(cList ? cList.length : '—'), '运行中 ' + running, L.url('admin/services/dockermort/containers')),
+				statCard('image', 'do-i2', '镜像', String(imgTotal || '—'), '使用中 ' + imgUsed, L.url('admin/services/dockermort/images')),
+				statCard('network', 'do-i3', '网络', String(netTotal || '—'), '有流量 ' + netUsed, L.url('admin/services/dockermort/networks')),
+				statCard('volume', 'do-i4', '卷标', String(volTotal || '—'), '使用中 ' + volUsed, L.url('admin/services/dockermort/volumes'))
 			);
-			renderInfo(st);
+
+			var srv = st.server || {};
+			infoBody.replaceChildren(
+				infoRow('Docker 版本', (srv.Version || st.version || '—') + (srv.ApiVersion ? ' · API ' + srv.ApiVersion : '')),
+				infoRow('CPUs / 总内存', (st.cpus ? st.cpus : '—') + ' · ' + fmtGi(st.mem_total)),
+				infoRow('Docker 根目录', (st.root_dir || st.data_root || '—') + (st.root_free ? '(' + fmtGi(st.root_free) + ' 可用)' : '')),
+				infoRow('Registry 镜像', (st.mirrors && st.mirrors.length) ? st.mirrors.join(', ') : '未配置(直连)'),
+				infoRow('索引服务器', st.registry || 'https://index.docker.io/v1/')
+			);
+
+			if (st.running) {
+				stateTitle.textContent = 'dockerd 运行中';
+				stateDot.classList.remove('down');
+			} else {
+				stateTitle.textContent = 'dockerd 已停止';
+				stateDot.classList.add('down');
+			}
+			var srv0 = st.server || {};
+			stateSub.textContent = 'v' + (srv0.Version || st.version || '?') + (srv0.ApiVersion ? ' · API ' + srv0.ApiVersion : '') + ' · 数据目录 ' + (st.data_root || st.root_dir || '/opt/docker');
 		});
 
-		return E('div', { 'class': 'dockermort cbi-map' }, [
-			E('style', {}, COMPACT_CSS),
-			E('h2', {}, '概览'),
-			E('div', { style: 'margin:0 0 10px' }, [
-				E('button', {
-					'class': 'btn cbi-button cbi-button-action',
-					style: 'margin-right:8px',
-					click: function() { self.runDockerdAction('restart'); }
-				}, '重启'),
-				E('button', {
-					'class': 'btn cbi-button cbi-button-negative',
-					click: function() { self.runDockerdAction('stop'); }
-				}, '停止')
-			]),
+		return E('div', { 'class': 'dockermort-ov' }, [
+			E('style', {}, CSS),
+			statusBar,
 			cards,
-			E('div', { 'class': 'cbi-section' }, [ infoTable ])
+			infoPanel
 		]);
 	}
 });

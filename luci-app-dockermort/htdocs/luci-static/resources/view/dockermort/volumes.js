@@ -3,119 +3,238 @@
 'require rpc';
 'require ui';
 
-// shared compact table styling (passwall-style density)
-var COMPACT_CSS = '.dockermort .cbi-section { overflow-x:auto; -webkit-overflow-scrolling:touch; }'
-	+ '.dockermort table.table { width:100%; min-width:640px; table-layout:auto; }'
-	+ '.dockermort table.table td, .dockermort table.table th {'
-	+ '  padding:3px 8px !important; font-size:12px !important; vertical-align:middle;'
-	+ '  white-space:nowrap;'
-	+ '}'
-	+ '.dockermort .cbi-button { padding:1px 8px !important; font-size:11px !important; line-height:1.6 !important; }'
-	+ '.dockermort h2 { margin:0.5em 0 0.6em; font-size:18px; }'
-	+ '.dockermort h3 { margin:0.2em 0; font-size:15px; }'
-	+ '@media (max-width: 700px) {'
-	+ '  .dockermort table.table td, .dockermort table.table th { padding:3px 6px !important; font-size:11px !important; }'
-	+ '  .dockermort table.table { min-width:560px; }'
-	+ '  .dockermort .md-label { width:96px; }'
-	+ '  .dockermort h2 { font-size:16px; }'
-	+ '}';
+var callVolumes     = rpc.declare({ object: 'dockermort', method: 'volumes',       expect: {} });
+var callVolumeRm    = rpc.declare({ object: 'dockermort', method: 'volume_remove', params: [ 'name', 'force' ], expect: {} });
+var callVolumePrune = rpc.declare({ object: 'dockermort', method: 'volume_prune',  expect: {} });
 
-var callVolumes   = rpc.declare({ object: 'dockermort', method: 'volumes',       expect: {} });
-var callVolRemove = rpc.declare({ object: 'dockermort', method: 'volume_remove', params: [ 'name', 'force' ], expect: {} });
-
+var TRASH = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13"/></svg>';
+var CHEV  = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg>';
+function icon(svg) {
+	var t = document.createElement('span');
+	t.innerHTML = svg;
+	return t.firstChild;
+}
 function notify(msg, level) {
 	ui.addNotification(null, E('p', {}, msg), level || 'info');
+}
+function sizeToMB(s) {
+	if (!s) return 0;
+	var m = String(s).match(/([\d.]+)\s*(kB|KB|KB|MB|Mb|MB|GB|GB|GB|TB|TB|B)/i);
+	if (!m) return 0;
+	var n = parseFloat(m[1]);
+	var u = m[2].toUpperCase().replace('K', 'K').replace('M', 'M').replace('G', 'G').replace('T', 'T');
+	if (u.indexOf('G') === 0) return n * 1024;
+	if (u.indexOf('M') === 0) return n;
+	if (u.indexOf('K') === 0) return n / 1024;
+	if (u.indexOf('T') === 0) return n * 1024 * 1024;
+	return n / (1024 * 1024);
+}
+function isAnon(name) {
+	return /^[0-9a-f]{64}$/.test(name);
+}
+function shortName(name) {
+	return isAnon(name) ? name.slice(0, 12) + '…' : name;
 }
 
 return view.extend({
 
 	render: function() {
 		var self = this;
-
-		var tbody = E('tbody', {}, [
-			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td', colspan: 5 }, '加载中…') ])
+		var tbody = E('tbody', { id: 'dm-vol-rows' }, [
+			E('tr', {}, [ E('td', { colspan: 7, 'class': 'dm-dim', style: 'text-align:center;padding:24px' }, '加载中…') ])
 		]);
-		var summary = E('span', { style: 'opacity:.8' }, '');
+		var summary = E('span', { 'class': 't' }, [ '卷标 · 加载中…' ]);
+
+		var bindRows = E('div', {});
+		var bindDetails = E('details', { style: 'margin-top:10px' }, [
+			E('summary', { style: 'cursor:pointer;font-size:12px;color:var(--dm-mut);padding:8px 4px' }, '绑定挂载一览（宿主机路径 → 容器路径）'),
+			E('div', { style: 'border:1px solid var(--dm-line);border-radius:8px;overflow:auto;margin-top:6px' }, [ bindRows ])
+		]);
 
 		this.refresh = function() {
 			callVolumes().then(function(res) {
 				while (tbody.firstChild) tbody.removeChild(tbody.firstChild);
+				while (bindRows.firstChild) bindRows.removeChild(bindRows.firstChild);
 				if (res && res.error) {
 					notify('卷列表获取失败: ' + res.error, 'danger');
 					return;
 				}
 				var list = (res && res.volumes) || [];
-				summary.textContent = list.length + ' 个卷';
+				var unused = list.filter(function(v) { return !v.in_use; });
+				var reclaim = 0;
+				unused.forEach(function(v) { reclaim += sizeToMB(v.size); });
+				summary.textContent = '卷标 · ' + list.length + ' · 使用中 ' + (list.length - unused.length) +
+					' · 可回收 ' + unused.length + (reclaim > 0 ? '（' + reclaim.toFixed(1) + ' MB）' : '');
+				renderPruneButton(unused.length);
+
 				list.forEach(function(v) {
-					tbody.appendChild(E('tr', { 'class': 'tr' }, [
-						E('td', { 'class': 'td' }, [ E('strong', {}, v.name) ]),
-						E('td', { 'class': 'td', style: 'font-size:12px' }, v.driver),
-						E('td', { 'class': 'td', style: 'font-size:12px' }, v.scope || ''),
-						E('td', { 'class': 'td', style: 'font-size:11px;word-break:break-all;max-width:420px;opacity:.85' }, v.mountpoint),
-						E('td', { 'class': 'td' }, [
-							E('button', {
-								'class': 'btn cbi-button cbi-button-negative',
-								style: 'font-size:12px;padding:3px 10px',
-								click: function() { self.removeVolume(v); }
-							}, '删除')
+					var tr = E('tr', { 'class': v.in_use ? '' : 'dm-unused' }, [
+						E('td', {}, [
+							E('input', {
+								'class': 'dm-chk', type: 'checkbox',
+								'data-name': v.name,
+								disabled: v.in_use ? 'disabled' : null,
+								'aria-label': '选择 ' + v.name
+							})
+						]),
+						E('td', {}, [
+							E('div', { 'class': 'dm-mono', style: 'font-weight:600', title: v.name }, shortName(v.name)),
+							isAnon(v.name) ? E('div', { 'class': 'dm-sub' }, '匿名卷') : E('span')
+						]),
+						E('td', { 'class': 'dm-dim' }, v.driver || 'local'),
+						E('td', { 'class': 'dm-mono dm-dim', title: v.mountpoint || '', style: 'max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, v.mountpoint || '—'),
+						E('td', {}, (v.used_by && v.used_by.length)
+							? v.used_by.map(function(n) { return E('a', { 'class': 'dm-chip', href: L.url('admin/services/dockermort/container', n) }, n); })
+							: E('span', { 'class': 'dm-dim' }, '未使用')),
+						E('td', { 'class': 'dm-mono' }, v.size || '—'),
+						E('td', { style: 'white-space:nowrap' }, [
+							v.in_use
+								? E('button', { 'class': 'dm-iconbtn', disabled: 'disabled', title: '被容器使用中，无法删除' }, icon(TRASH))
+								: E('button', { 'class': 'dm-iconbtn dm-danger', title: '删除卷', click: function() { self.removeVolume(v); } }, icon(TRASH))
 						])
-					]));
+					]);
+					tbody.appendChild(tr);
 				});
+				if (!list.length)
+					tbody.appendChild(E('tr', {}, [ E('td', { colspan: 7, 'class': 'dm-dim', style: 'text-align:center;padding:24px' }, '没有卷') ]));
+
+				// bind mounts
+				var binds = (res && res.bind_mounts) || [];
+				if (!binds.length) {
+					bindRows.appendChild(E('div', { style: 'padding:10px;color:var(--dm-mut);font-size:11px' }, '没有绑定挂载'));
+				} else {
+					binds.forEach(function(m) {
+						bindRows.appendChild(E('div', {
+							style: 'display:flex;gap:10px;align-items:baseline;padding:6px 10px;border-bottom:1px solid var(--dm-line);font-size:11px;flex-wrap:wrap'
+						}, [
+							E('a', { 'class': 'dm-link', style: 'flex:0 0 130px;font-weight:600', href: L.url('admin/services/dockermort/container', m.container) }, m.container),
+							E('span', { 'class': 'dm-chip', style: 'flex:0 0 auto' }, m.type + (m.rw ? '' : ' · ro')),
+							E('span', { 'class': 'dm-mono', style: 'word-break:break-all' }, m.source),
+							E('span', { 'class': 'dm-dim' }, '→'),
+							E('span', { 'class': 'dm-mono' }, m.destination)
+						]));
+					});
+				}
 			}).catch(function(e) { notify('卷列表获取失败: ' + e, 'danger'); });
 		};
 
+		var pruneBtn = null;
+		function renderPruneButton(n) {
+			if (pruneBtn) {
+				pruneBtn.textContent = '清理未使用' + (n ? '（' + n + '）' : '');
+				pruneBtn.disabled = n === 0;
+			}
+		}
+
+		this.selectedNames = function() {
+			var out = [];
+			var boxes = document.querySelectorAll('#dm-vol-rows input[data-name]:checked');
+			for (var i = 0; i < boxes.length; i++) out.push(boxes[i].getAttribute('data-name'));
+			return out;
+		};
+
 		this.removeVolume = function(v) {
-			var forceBox = E('input', { type: 'checkbox', id: 'dockermort-vol-force' });
-			ui.showModal('删除卷 — ' + v.name, [
-				E('p', {}, [ '确定删除卷 ', E('code', {}, v.name), ' ?' ]),
-				E('p', { style: 'opacity:.75;font-size:12px' }, '被容器占用的卷会被 docker 拒绝;强制(-f)也删不掉正在使用的卷。'),
-				E('label', { style: 'display:block;margin:8px 0' }, [ forceBox, ' 强制删除 (-f)' ]),
-				E('div', { 'class': 'right' }, [
+			ui.showModal('删除卷 ' + shortName(v.name), [
+				E('p', {}, '删除后卷内数据不可恢复。' + (v.used_by && v.used_by.length ? '注意：该卷正被 ' + v.used_by.join(', ') + ' 使用，docker 会拒绝删除。' : '')),
+				E('code', { style: 'display:block;padding:8px;background:var(--dm-soft);border-radius:6px;word-break:break-all' }, v.name),
+				E('div', { 'class': 'right', style: 'margin-top:12px' }, [
 					E('button', { 'class': 'btn', click: ui.hideModal }, '取消'),
-					E('button', {
-						'class': 'btn cbi-button cbi-button-negative',
-						style: 'margin-left:8px',
-						click: function() {
-							var force = document.getElementById('dockermort-vol-force').checked;
-							ui.hideModal();
-							callVolRemove(v.name, force).then(function(res) {
-								res = res || {};
-								if (res.ok)
-									notify('已删除卷 ' + v.name, 'info');
-								else
-									notify('删除失败: ' + (res.output || res.error || ''), 'danger');
-								self.refresh();
-							}).catch(function(e) { notify(String(e), 'danger'); });
-						}
-					}, '删除')
+					E('button', { 'class': 'btn cbi-button cbi-button-negative', style: 'margin-left:8px', click: function() {
+						ui.hideModal();
+						callVolumeRm(v.name, false).then(function(res) {
+							res = res || {};
+							if (res.ok) notify('已删除', 'info');
+							else notify('删除失败: ' + (res.output || res.error || '卷可能正被使用'), 'danger');
+							self.refresh();
+						});
+					} }, '删除')
 				])
 			]);
 		};
 
+		var pruneBtnHolder = E('span', {});
+		pruneBtn = E('button', {
+			'class': 'dm-btn dm-btn-danger',
+			click: function() {
+				ui.showModal('清理未使用的卷', [
+					E('p', {}, '将执行 docker volume prune -f，删除所有未被任何容器使用的卷。'),
+					E('div', { 'class': 'right' }, [
+						E('button', { 'class': 'btn', click: ui.hideModal }, '取消'),
+						E('button', { 'class': 'btn cbi-button cbi-button-negative', style: 'margin-left:8px', click: function() {
+							ui.hideModal();
+							callVolumePrune().then(function(res) {
+								res = res || {};
+								notify(res.ok ? ('清理完成' + (res.reclaimed ? '，回收 ' + res.reclaimed : '')) : ('清理失败: ' + (res.output || '')), res.ok ? 'info' : 'danger');
+								self.refresh();
+							}).catch(function(e) { notify(String(e), 'danger'); });
+						} }, '确认清理')
+					])
+				]);
+			}
+		}, '清理未使用');
+		pruneBtnHolder.appendChild(pruneBtn);
+
 		this.refresh();
 
-		return E('div', { 'class': 'dockermort cbi-map' }, [ E('style', {}, COMPACT_CSS),
-			E('h2', {}, '卷标'),
-			E('div', { 'class': 'cbi-section' }, [
-				E('div', { style: 'display:flex;justify-content:space-between;align-items:center' }, [
+		return E('div', { 'class': 'dockermort' }, [
+			E('link', { 'rel': 'stylesheet', 'href': L.resource('dockermort/dockermort.css') + '?v=20261204c' }),
+			E('h2', { style: 'margin:0.4em 0 0.5em;font-size:18px' }, '卷标'),
+			E('div', { 'class': 'dm-panel' }, [
+				E('div', { 'class': 'dm-panel-h' }, [
 					summary,
-					E('button', {
-						'class': 'btn cbi-button cbi-button-action',
-						style: 'padding:2px 12px',
-						click: function() { self.refresh(); }
-					}, '刷新')
+					E('span', { style: 'display:flex;gap:8px' }, [
+						pruneBtnHolder,
+						E('button', { 'class': 'dm-btn', click: function() { self.refresh(); } }, '刷新')
+					])
 				]),
-				E('table', { 'class': 'table', style: 'width:100%;margin-top:8px' }, [
-					E('thead', {}, E('tr', { 'class': 'tr table-titles' }, [
-						E('th', { 'class': 'th', style: 'width:28%' }, '名称'),
-						E('th', { 'class': 'th', style: 'width:10%' }, '驱动'),
-						E('th', { 'class': 'th', style: 'width:8%' }, 'Scope'),
-						E('th', { 'class': 'th', style: 'width:42%' }, '挂载点'),
-						E('th', { 'class': 'th', style: 'width:12%' }, '操作')
-					])),
-					tbody
+				E('div', { 'class': 'dm-tablewrap' }, [
+					E('table', { 'class': 'dm-table' }, [
+						E('thead', {}, E('tr', {}, [
+							E('th', { style: 'width:34px' }, ''),
+							E('th', {}, '卷'),
+							E('th', {}, '驱动'),
+							E('th', {}, '挂载点'),
+							E('th', {}, '使用中'),
+							E('th', { style: 'width:90px' }, '大小'),
+							E('th', { style: 'width:60px' }, '操作')
+						])),
+						tbody
+					])
+				]),
+				E('div', { 'class': 'dm-batchbar' }, [
+					E('button', { 'class': 'dm-btn dm-btn-danger', click: function() {
+						var names = self.selectedNames();
+						if (!names.length) { notify('先勾选要删除的卷', 'warning'); return; }
+						ui.showModal('批量删除卷', [
+							E('p', {}, '将删除 ' + names.length + ' 个卷（数据不可恢复）：'),
+							E('pre', { style: 'max-height:30vh;overflow:auto;background:var(--dm-soft);border-radius:6px;padding:8px;font-size:11px' }, names.join('\n')),
+							E('div', { 'class': 'right' }, [
+								E('button', { 'class': 'btn', click: ui.hideModal }, '取消'),
+								E('button', { 'class': 'btn cbi-button cbi-button-negative', style: 'margin-left:8px', click: function() {
+									ui.hideModal();
+									var ok = 0, fail = 0;
+									var i = 0;
+									function step() {
+										if (i >= names.length) {
+											notify('删除完成：成功 ' + ok + '，失败 ' + fail, fail ? 'warning' : 'info');
+											self.refresh();
+											return;
+										}
+										callVolumeRm(names[i], false).then(function(res) {
+											res = res || {};
+											if (res.ok) ok++; else fail++;
+											i++; step();
+										}).catch(function() { fail++; i++; step(); });
+									}
+									step();
+								} }, '确认删除')
+							])
+						]);
+					} }, '删除选中'),
+					E('span', { 'class': 'dm-hint' }, '使用中的卷无法勾选 · 删除前校验占用')
 				])
-			])
+			]),
+			bindDetails
 		]);
 	}
 });

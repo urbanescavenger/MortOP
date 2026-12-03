@@ -1,26 +1,8 @@
 'use strict';
 'require view';
 'require rpc';
-'require dom';
 'require ui';
 'require poll';
-
-// shared compact table styling (passwall-style density)
-var COMPACT_CSS = '.dockermort .cbi-section { overflow-x:auto; -webkit-overflow-scrolling:touch; }'
-	+ '.dockermort table.table { width:100%; min-width:640px; table-layout:auto; }'
-	+ '.dockermort table.table td, .dockermort table.table th {'
-	+ '  padding:3px 8px !important; font-size:12px !important; vertical-align:middle;'
-	+ '  white-space:nowrap;'
-	+ '}'
-	+ '.dockermort .cbi-button { padding:1px 8px !important; font-size:11px !important; line-height:1.6 !important; }'
-	+ '.dockermort h2 { margin:0.5em 0 0.6em; font-size:18px; }'
-	+ '.dockermort h3 { margin:0.2em 0; font-size:15px; }'
-	+ '@media (max-width: 700px) {'
-	+ '  .dockermort table.table td, .dockermort table.table th { padding:3px 6px !important; font-size:11px !important; }'
-	+ '  .dockermort table.table { min-width:560px; }'
-	+ '  .dockermort .md-label { width:96px; }'
-	+ '  .dockermort h2 { font-size:16px; }'
-	+ '}';
 
 var callList     = rpc.declare({ object: 'dockermort', method: 'list',         expect: {} });
 var callAction   = rpc.declare({ object: 'dockermort', method: 'action',       params: [ 'name', 'action' ], expect: {} });
@@ -31,6 +13,18 @@ var callExport   = rpc.declare({ object: 'dockermort', method: 'export',       p
 var callNetworks = rpc.declare({ object: 'dockermort', method: 'networks',     expect: {} });
 var callCreate   = rpc.declare({ object: 'dockermort', method: 'create',       params: [ 'spec' ],           expect: {} });
 var callImages   = rpc.declare({ object: 'dockermort', method: 'images',       expect: {} });
+
+var ICON = {
+	stop:    '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor" stroke="none"/></svg>',
+	play:    '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>',
+	restart: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg>',
+	logs:    '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>'
+};
+function icon(name) {
+	var t = document.createElement('span');
+	t.innerHTML = ICON[name] || '';
+	return t.firstChild;
+}
 
 function notify(msg, level) {
 	ui.addNotification(null, E('p', {}, msg), level || 'info');
@@ -47,60 +41,82 @@ function download(filename, text) {
 	URL.revokeObjectURL(a.href);
 }
 
-function pre(text) {
-	return E('pre', {
-		style: 'white-space:pre-wrap;word-break:break-all;max-height:60vh;overflow:auto;' +
-		       'background:#111;color:#d4d4d4;padding:12px;border-radius:4px;font-size:12px;line-height:1.45;'
-	}, [ text ]);
-}
-
-function stateBadge(state) {
-	var color = state === 'running' ? '#2e9e5b' : (state === 'paused' ? '#c8a020' : '#c0504d');
-	return E('span', {
-		style: 'display:inline-block;padding:2px 10px;border-radius:10px;font-size:12px;color:#fff;background:' + color
-	}, state || '?');
-}
-
-function fieldRow(label, control, hint) {
-	return E('div', {
-		style: 'display:flex;align-items:flex-start;gap:10px;margin-bottom:6px'
-	}, [
-		E('label', { style: 'flex:0 0 110px;padding-top:5px;text-align:right;opacity:.85' }, label),
-		E('div', { style: 'flex:1' }, [
-			control,
-			hint ? E('div', { style: 'font-size:11px;opacity:.6;margin-top:2px' }, hint) : E('span')
-		])
-	]);
-}
-
-function dynAddRow(containerId, placeholder, value) {
-	var c = document.getElementById(containerId);
-	var row = E('div', { style: 'display:flex;gap:6px;margin-bottom:6px' }, [
-		E('input', {
-			type: 'text', 'class': 'cbi-input-text',
-			style: 'flex:1;font-family:monospace;font-size:12px',
-			placeholder: placeholder,
-			value: value || ''
-		}),
-		E('button', {
-			'class': 'btn cbi-button cbi-button-negative',
-			style: 'padding:0 10px',
-			click: function() { c.removeChild(row); }
-		}, '×')
-	]);
-	c.appendChild(row);
-	return row;
-}
-
-function dynCollect(containerId) {
+function fmtPorts(raw) {
+	// "0.0.0.0:8080->80/tcp, :::8080->80/tcp, 9000/tcp" -> [{label, exposed}]
+	if (!raw) return [];
 	var out = [];
-	var rows = document.getElementById(containerId).querySelectorAll('input');
-	for (var i = 0; i < rows.length; i++) {
-		var v = rows[i].value.trim();
-		if (v) out.push(v);
-	}
+	raw.split(',').forEach(function(part) {
+		var p = part.trim();
+		if (!p) return;
+		var m = p.match(/^(?:\[?[0-9a-fA-F.:]+\]?:)?(\d+(?:-\d+)?)->(\d+(?:-\d+)?)\/(\w+)$/);
+		if (m) {
+			out.push({ label: m[1] + '→' + m[2] + '/' + m[3], exposed: false });
+			return;
+		}
+		m = p.match(/^(\d+(?:-\d+)?)\/(\w+)$/);
+		if (m)
+			out.push({ label: m[1] + '/' + m[2], exposed: true });
+		else
+			out.push({ label: p, exposed: true });
+	});
 	return out;
 }
+
+function parseMemUsed(s) {
+	// "412.3MiB / 15.6GiB" -> "412 MiB"
+	if (!s) return '';
+	var part = ('' + s).split('/')[0].trim();
+	var m = part.match(/^([\d.]+)\s*([kKMGTPE]i?B?|B)$/);
+	if (!m) return part;
+	var n = parseFloat(m[1]);
+	var unit = m[2].toUpperCase().replace('IB', 'iB').replace('IB','iB');
+	return (n >= 100 ? Math.round(n) : n.toFixed(n < 10 ? 1 : 0)) + ' ' + m[2].replace(/iB?$/i, 'iB');
+}
+
+function parseNetIO(s) {
+	if (!s) return '';
+	var parts = ('' + s).split('/');
+	if (parts.length !== 2) return s.trim();
+	function short(x) {
+		x = x.trim();
+		var m = x.match(/^([\d.]+)\s*([kKMGTP]?B)$/);
+		if (!m) return x;
+		var n = parseFloat(m[1]), u = m[2].toUpperCase();
+		if (u === 'B') return x;
+		if (n >= 1024) return (n / 1024).toFixed(1) + (u[0] === 'K' ? 'M' : u[0] === 'M' ? 'G' : 'T') + 'B';
+		return Math.round(n) + u[0] + 'B';
+	}
+	return '↓' + short(parts[0]) + ' ↑' + short(parts[1]);
+}
+
+function statePill(c) {
+	var st = (c.state || '').toLowerCase();
+	var label, cls;
+	if (st === 'running') {
+		var healthy = /\(healthy\)/.test(c.status || '');
+		label = healthy ? '健康' : '运行中';
+		cls = 'dm-pill dm-pill-ok';
+	} else if (st === 'paused') {
+		label = '已暂停'; cls = 'dm-pill dm-pill-warn';
+	} else if (st === 'restarting') {
+		label = '重启中'; cls = 'dm-pill dm-pill-warn';
+	} else {
+		label = '已停止'; cls = 'dm-pill dm-pill-off';
+	}
+	return E('span', { 'class': cls }, [ E('i'), label ]);
+}
+
+function statsLine(c) {
+	if (!c.stats) return null;
+	var mem = parseMemUsed(c.stats.mem);
+	var net = parseNetIO(c.stats.net);
+	var bits = [];
+	if (c.stats.cpu) bits.push('CPU ' + c.stats.cpu);
+	if (mem) bits.push('MEM ' + mem);
+	if (net) bits.push(net);
+	return bits.length ? E('div', { 'class': 'dm-sub' }, bits.join(' · ')) : null;
+}
+
 
 // Parse `docker run ...` / `docker create ...` into a spec object.
 // Client-side, best-effort; unknown flags are reported, not applied.
@@ -108,7 +124,7 @@ function parseDockerRun(line) {
 	var spec = { ports: [], volumes: [], env: [], cap_add: [] };
 	var unknown = [];
 
-	line = (line || '').replace(/\\\r?\n/g, ' ').trim();
+	line = (line || '').replace(/\r?\n/g, ' ').trim();
 	var tokens = [], cur = '', q = null;
 	for (var i = 0; i < line.length; i++) {
 		var ch = line[i];
@@ -184,83 +200,176 @@ function parseDockerRun(line) {
 }
 
 return view.extend({
-
 	containers: [],
-	images: [],
+	filter: '',
+	selected: {},
+
+	selCount: function() {
+		var n = 0;
+		for (var k in this.selected) if (this.selected[k]) n++;
+		return n;
+	},
+
+	selNames: function() {
+		var alive = {};
+		this.containers.forEach(function(c) { alive[c.name] = 1; });
+		var out = [];
+		for (var k in this.selected) if (this.selected[k] && alive[k]) out.push(k);
+		return out;
+	},
+
+	filtered: function() {
+		var f = (this.filter || '').trim().toLowerCase();
+		if (!f) return this.containers;
+		return this.containers.filter(function(c) {
+			var hay = (c.name + ' ' + c.image + ' ' + (c.ports || '') + ' ' + (c.compose || '')).toLowerCase();
+			return hay.indexOf(f) >= 0;
+		});
+	},
+
+	updateBatchBar: function() {
+		var bar = document.getElementById('dm-batchbar');
+		if (!bar) return;
+		var n = this.selCount();
+		var counter = document.getElementById('dm-sel-n');
+		if (counter) counter.textContent = String(n);
+		var disabled = n === 0;
+		['dm-batch-del', 'dm-batch-upgrade', 'dm-batch-export'].forEach(function(id) {
+			var b = document.getElementById(id);
+			if (b) b.disabled = disabled;
+		});
+	},
 
 	refreshTable: function() {
 		var self = this;
 		return callList().then(function(res) {
 			if (res && res.containers) {
 				self.containers = res.containers;
+				// drop selection for vanished containers
+				var alive = {};
+				self.containers.forEach(function(c) { alive[c.name] = 1; });
+				Object.keys(self.selected).forEach(function(k) { if (!alive[k]) delete self.selected[k]; });
 				self.renderRows();
+				self.updateBatchBar();
 			} else if (res && res.error) {
 				notify('列表获取失败: ' + res.error, 'danger');
 			}
 		}).catch(function(e) { notify('列表获取失败: ' + e, 'danger'); });
 	},
 
-	refreshAll: function() {
-		return this.refreshTable();
-	},
-
 	renderRows: function() {
 		var self = this;
-		var tbody = document.getElementById('dockermort-rows');
+		var tbody = document.getElementById('dm-rows');
 		if (!tbody) return;
 		while (tbody.firstChild) tbody.removeChild(tbody.firstChild);
 
 		var running = 0;
 		this.containers.forEach(function(c) { if (c.state === 'running') running++; });
-		var summary = document.getElementById('dockermort-summary');
+		var summary = document.getElementById('dm-summary');
 		if (summary)
 			summary.textContent = this.containers.length + ' 个容器 · ' + running + ' 运行中';
 
-		this.containers.forEach(function(c) {
-			var isRunning = c.state === 'running';
-
-			function btn(label, cls, handler) {
-				return E('button', {
-					'class': 'btn cbi-button ' + cls,
-					style: 'margin:2px;font-size:12px;padding:3px 10px;',
-					click: handler
-				}, label);
-			}
-
-			var actions = [];
-			if (isRunning) {
-				actions.push(btn('停止', 'cbi-button-negative', function() { self.doAction(c.name, 'stop'); }));
-				actions.push(btn('重启', 'cbi-button-action', function() { self.doAction(c.name, 'restart'); }));
-			} else {
-				actions.push(btn('启动', 'cbi-button-positive', function() { self.doAction(c.name, 'start'); }));
-			}
-			actions.push(btn('日志', 'cbi-button-neutral', function() { self.showLogs(c.name); }));
-			actions.push(btn('一键更新', 'cbi-button-apply', function() { self.doUpdate(c); }));
-			actions.push(btn('导出', 'cbi-button-neutral', function() { self.doExport(c.name); }));
-
-			var composeCell = c.compose
-				? E('span', { title: 'compose project: ' + c.compose + '\nservice: ' + (c.compose_service || '') },
-					'⚓ ' + c.compose)
-				: '—';
-
-			var ports = c.ports || '—';
-			if (ports.length > 90) ports = ports.slice(0, 90) + '…';
-
-			tbody.appendChild(E('tr', { 'class': 'tr' }, [
-				E('td', { 'class': 'td' }, [
-					E('a', {
-						href: L.url('admin/services/dockermort/container', c.name),
-						style: 'font-weight:700;text-decoration:none;color:#4a7dc9;border-bottom:1px dotted currentColor'
-					}, c.name),
-					E('br'),
-					E('span', { style: 'font-size:11px;opacity:.7;word-break:break-all' }, c.image)
-				]),
-				E('td', { 'class': 'td' }, [ stateBadge(c.state), E('br'), E('span', { style: 'font-size:11px;opacity:.75' }, c.status || '') ]),
-				E('td', { 'class': 'td', style: 'font-size:11px;max-width:260px;word-break:break-all' }, ports),
-				E('td', { 'class': 'td', style: 'font-size:12px' }, [ composeCell ]),
-				E('td', { 'class': 'td', style: 'white-space:nowrap' }, actions)
+		var list = this.filtered();
+		if (!list.length) {
+			tbody.appendChild(E('tr', {}, [
+				E('td', { colspan: 6, 'class': 'dm-dim', style: 'text-align:center;padding:24px' },
+					this.filter ? '没有匹配的容器' : '没有容器')
 			]));
+			return;
+		}
+
+		// header select-all checkbox state
+		var allBox = document.getElementById('dm-select-all');
+		if (allBox) {
+			var selInView = list.filter(function(c) { return self.selected[c.name]; }).length;
+			allBox.checked = selInView > 0 && selInView === list.length;
+		}
+
+		list.forEach(function(c) {
+			var isRunning = c.state === 'running';
+			var ports = fmtPorts(c.ports);
+			var PORT_MAX = 4;
+			var shownPorts = ports.slice(0, PORT_MAX);
+
+			var row = E('tr', {}, [
+				E('td', {}, [
+					E('input', {
+						'class': 'dm-chk', type: 'checkbox', 'aria-label': '选择 ' + c.name,
+						checked: this.selected[c.name] ? 'checked' : null,
+						change: function(ev) {
+							if (ev.target.checked) self.selected[c.name] = true; else delete self.selected[c.name];
+							self.updateBatchBar();
+							self.updateSelectAll();
+						}
+					})
+				]),
+				E('td', {}, [
+					E('a', {
+						'class': 'dm-link', style: 'font-weight:650',
+						href: L.url('admin/services/dockermort/container', c.name)
+					}, c.name),
+					E('div', { 'class': 'dm-sub' }, (c.id || '').slice(0, 12) + ' · ' + (c.image || ''))
+				]),
+				E('td', {}, [ statePill(c), statsLine(c) ]),
+				E('td', { 'class': 'dm-mono dm-dim' }, c.net_ips || c.network || '—'),
+				E('td', {}, [
+					E('div', { style: 'display:flex;flex-wrap:wrap;gap:3px;max-width:260px' },
+						shownPorts.map(function(p) {
+							return E('span', { 'class': 'dm-chip' + (p.exposed ? ' dm-chip-dim' : ''), title: c.ports || '' }, p.label);
+						}).concat(ports.length > PORT_MAX ? [
+							E('span', { 'class': 'dm-chip', title: ports.slice(PORT_MAX).map(function(p){ return p.label; }).join('\n') }, '+' + (ports.length - PORT_MAX) + ' 更多')
+						] : []))
+				]),
+				E('td', { style: 'white-space:nowrap' }, [
+					E('button', {
+						'class': 'dm-iconbtn', title: isRunning ? '停止' : '启动',
+						click: function() { self.togglePower(c); }
+					}, icon(isRunning ? 'stop' : 'play')),
+					E('button', {
+						'class': 'dm-iconbtn', title: '重启',
+						click: function() { self.doAction(c.name, 'restart'); }
+					}, icon('restart')),
+					E('button', {
+						'class': 'dm-iconbtn', title: '日志',
+						click: function() { self.showLogs(c.name); }
+					}, icon('logs'))
+				])
+			]);
+			tbody.appendChild(row);
 		}, this);
+	},
+
+	updateSelectAll: function() {
+		var allBox = document.getElementById('dm-select-all');
+		if (!allBox) return;
+		var list = this.filtered();
+		if (!list.length) { allBox.checked = false; allBox.indeterminate = false; return; }
+		var n = list.filter(function(c) { return this.selected[c.name]; }, this).length;
+		allBox.checked = n === list.length;
+		allBox.indeterminate = n > 0 && n < list.length;
+	},
+
+	toggleSelectAll: function(checked) {
+		var list = this.filtered();
+		var self = this;
+		list.forEach(function(c) {
+			if (checked) self.selected[c.name] = true; else delete self.selected[c.name];
+		});
+		this.renderRows();
+		this.updateBatchBar();
+	},
+
+	togglePower: function(c) {
+		var self = this;
+		var action = c.state === 'running' ? 'stop' : 'start';
+		callAction(c.name, action).then(function(res) {
+			res = res || {};
+			if (res.ok || res.rc === 0)
+				notify(c.name + ': ' + (action === 'stop' ? '已停止' : '已启动'), 'info');
+			else
+				notify(c.name + ': 操作失败 — ' + (res.output || ''), 'danger');
+			setTimeout(function() { self.refreshTable(); }, 800);
+		}).catch(function(e) { notify(String(e), 'danger'); });
 	},
 
 	doAction: function(name, action) {
@@ -268,7 +377,7 @@ return view.extend({
 		var verb = { start: '启动', stop: '停止', restart: '重启' }[action] || action;
 		callAction(name, action).then(function(res) {
 			res = res || {};
-			if (res.rc === 0)
+			if (res.ok || res.rc === 0)
 				notify(name + ': ' + verb + '成功', 'info');
 			else
 				notify(name + ': ' + verb + '失败\n' + (res.output || ''), 'danger');
@@ -276,30 +385,142 @@ return view.extend({
 		}).catch(function(e) { notify(String(e), 'danger'); });
 	},
 
-	showLogs: function(name) {
+	batchDo: function(kind) {
 		var self = this;
+		var names = this.selNames();
+		if (!names.length) return;
+
+		if (kind === 'delete') {
+			var oldCount = names.filter(function(n) { return /_old$/.test(n); }).length;
+			ui.showModal('删除容器', [
+				E('p', {}, '将删除以下 ' + names.length + ' 个容器（docker rm -f，不可恢复）:'),
+				E('pre', { style: 'background:var(--dm-soft,#f5f6f8);border:1px solid rgba(128,128,128,.25);border-radius:6px;padding:8px;max-height:30vh;overflow:auto;font-size:11px' }, names.join('\n')),
+				oldCount ? E('p', { style: 'color:#b45309' }, '其中 ' + oldCount + ' 个是 _old 旧容器，其对应的回滚镜像 tag（若有）也会一并删除。') : E('span'),
+				E('div', { 'class': 'right' }, [
+					E('button', { 'class': 'btn', click: ui.hideModal }, '取消'),
+					E('button', {
+						'class': 'btn cbi-button cbi-button-negative',
+						style: 'margin-left:8px',
+						click: function() {
+							ui.hideModal();
+							self.runBatch(names, 'remove', '删除');
+						}
+					}, '确认删除')
+				])
+			]);
+			return;
+		}
+
+		if (kind === 'upgrade') {
+			ui.showModal('升级容器', [
+				E('p', {}, '对选中的 ' + names.length + ' 个容器逐个执行升级（compose: pull + up -d；非 compose：重建）:'),
+				E('pre', { style: 'background:var(--dm-soft,#f5f6f8);border:1px solid rgba(128,128,128,.25);border-radius:6px;padding:8px;font-size:11px' }, names.join('\n')),
+				E('p', { style: 'font-size:11px;opacity:.8' }, '旧镜像会先打 rollback-<时间> tag；非 compose 容器会保留为 name_old 供回滚。compose 项目由 compose 自动替换容器。'),
+				E('div', { 'class': 'right' }, [
+					E('button', { 'class': 'btn', click: ui.hideModal }, '取消'),
+					E('button', {
+						'class': 'btn cbi-button cbi-button-apply',
+						style: 'margin-left:8px',
+						click: function() {
+							ui.hideModal();
+							self.runBatch(names, 'update', '升级');
+						}
+					}, '确认升级')
+				])
+			]);
+			return;
+		}
+
+		if (kind === 'export') {
+			this.exportSelected(names);
+		}
+	},
+
+	runBatch: function(names, kind, label) {
+		var self = this;
+		var results = [];
+		var i = 0;
+		var progress = E('div', { style: 'font-size:12px;margin-bottom:8px' }, '准备…');
+		ui.showModal(label + '中…', [ progress ]);
+
+		function step() {
+			if (i >= names.length) {
+				var ok = results.filter(function(r) { return r.ok; }).length;
+				var lines = results.map(function(r) {
+					return (r.ok ? '✓ ' : '✗ ') + r.name + (r.ok ? '' : '\n' + (r.msg || ''));
+				});
+				ui.hideModal();
+				ui.showModal(label + '完成 ' + ok + '/' + results.length, [
+					E('pre', { style: 'white-space:pre-wrap;max-height:55vh;overflow:auto;background:#111;color:#d4d4d4;padding:12px;border-radius:4px;font-size:11px' },
+						lines.join('\n\n')),
+					E('div', { 'class': 'right' }, [
+						E('button', { 'class': 'btn', click: function() { ui.hideModal(); self.selected = {}; self.refreshTable(); } }, '关闭并刷新')
+					])
+				]);
+				return;
+			}
+			var name = names[i];
+			progress.textContent = '(' + (i + 1) + '/' + names.length + ') ' + label + ' ' + name + ' …';
+			var p = (kind === 'remove') ? callAction(name, 'remove') : callUpdate(name);
+			p.then(function(res) {
+				res = res || {};
+				var ok = kind === 'remove' ? (res.ok === true) : (res.ok === true);
+				results.push({ name: name, ok: ok, msg: res.error || (ok ? (res.rollback_tag ? '回滚 tag: ' + res.rollback_tag : '') : (res.output || res.note)) });
+				i++; step();
+			}).catch(function(e) {
+				results.push({ name: name, ok: false, msg: String(e) });
+				i++; step();
+			});
+		}
+		step();
+	},
+
+	exportSelected: function(names) {
+		var self = this;
+		notify('正在导出 ' + names.length + ' 个容器…', 'info');
+		var out = { generated_at: new Date().toISOString(), containers: {} };
+		var i = 0;
+		function step() {
+			if (i >= names.length) {
+				var ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+				download('dockermort-export-' + ts + '.json', JSON.stringify(out, null, 2));
+				notify('导出完成（' + names.length + ' 个）', 'info');
+				return;
+			}
+			var name = names[i];
+			callExport(name).then(function(res) {
+				res = res || {};
+				out.containers[name] = { inspect: res.inspect || null, compose: res.compose || null, error: res.error || null };
+				i++; step();
+			}).catch(function(e) {
+				out.containers[name] = { error: String(e) };
+				i++; step();
+			});
+		}
+		step();
+	},
+
+	showLogs: function(name) {
 		var body = E('div', {}, [
-			E('div', { style: 'margin-bottom:8px' }, [
+			E('div', { style: 'margin-bottom:8px;display:flex;gap:8px;align-items:center' }, [
 				E('label', {}, '显示行数: '),
-				E('select', { id: 'dockermort-tail' }, [
+				E('select', { id: 'dockermort-tail', 'class': 'cbi-input-select' }, [
 					E('option', { value: '100' }, '100'),
 					E('option', { value: '200', selected: 'selected' }, '200'),
 					E('option', { value: '500' }, '500'),
 					E('option', { value: '1000' }, '1000')
 				]),
-				' ',
 				E('button', {
 					'class': 'btn cbi-button cbi-button-action',
-					style: 'padding:2px 10px;font-size:12px;margin-left:6px',
+					style: 'padding:2px 10px;font-size:12px',
 					click: function() { reload(); }
 				}, '刷新')
 			]),
 			E('pre', {
 				id: 'dockermort-logs',
-				style: 'white-space:pre-wrap;max-height:60vh;overflow:auto;background:#111;color:#d4d4d4;padding:10px;border-radius:4px;font-size:12px'
+				style: 'white-space:pre-wrap;max-height:60vh;overflow:auto;background:#111;color:#d4d4d4;padding:10px;border-radius:6px;font-size:11px'
 			}, [ '加载中…' ])
 		]);
-
 		function reload() {
 			var sel = document.getElementById('dockermort-tail');
 			var tail = sel ? sel.value : '200';
@@ -310,104 +531,25 @@ return view.extend({
 				preEl.scrollTop = preEl.scrollHeight;
 			}).catch(function(e) { preEl.textContent = String(e); });
 		}
-
 		ui.showModal('日志 — ' + name, [
 			body,
-			E('div', { 'class': 'right' }, [
-				E('button', { 'class': 'btn', click: ui.hideModal }, '关闭')
-			])
+			E('div', { 'class': 'right' }, [ E('button', { 'class': 'btn', click: ui.hideModal }, '关闭') ])
 		]);
 		reload();
-	},
-
-	doUpdate: function(c) {
-		var self = this;
-		var warning = c.compose
-			? '将执行:docker compose pull + up -d --no-deps(compose 项目 ' + c.compose + ' / 服务 ' + (c.compose_service || c.name) + '),容器会短暂中断并用新镜像重建。'
-			: '该容器不是 compose 管理的,将 pull 新镜像后按 inspect 信息重建容器(端口/挂载/环境变量会保留,自定义 command 保留;极端自定义参数可能丢失)。';
-		ui.showModal('一键更新 — ' + c.name, [
-			E('p', {}, warning),
-			E('p', { style: 'opacity:.75' }, '执行时间取决于镜像大小,期间请勿关闭页面。'),
-			E('div', { 'class': 'right' }, [
-				E('button', { 'class': 'btn', click: ui.hideModal }, '取消'),
-				E('button', {
-					'class': 'btn cbi-button cbi-button-apply',
-					style: 'margin-left:8px',
-					click: function() {
-						ui.hideModal();
-						notify('正在更新 ' + c.name + ' …', 'info');
-						callUpdate(c.name).then(function(res) {
-							res = res || {};
-							self.showOutput('更新结果 — ' + c.name, res);
-							self.refreshTable();
-						}).catch(function(e) { notify(String(e), 'danger'); });
-					}
-				}, '确认更新')
-			])
-		]);
-	},
-
-	showOutput: function(title, res) {
-		var text = (res.error ? '错误: ' + res.error + '\n\n' : '') + (res.output || '(无输出)');
-		if (res.ok === false) text = '【可能失败】\n' + text;
-		ui.showModal(title, [
-			pre(text),
-			E('div', { 'class': 'right' }, [
-				E('button', {
-					'class': 'btn cbi-button cbi-button-action',
-					click: function() {
-						navigator.clipboard && navigator.clipboard.writeText(text);
-						notify('已复制到剪贴板', 'info');
-					}
-				}, '复制'),
-				' ',
-				E('button', { 'class': 'btn', click: ui.hideModal }, '关闭')
-			])
-		]);
-	},
-
-	doExport: function(name) {
-		callExport(name).then(function(res) {
-			res = res || {};
-			if (res.error) { notify('导出失败: ' + res.error, 'danger'); return; }
-			var inspectTxt = res.inspect || '';
-			var composeTxt = res.compose || '';
-			ui.showModal('导出配置 — ' + name, [
-				E('p', { style: 'opacity:.75' }, 'inspect JSON 为 docker 原始输出;compose YAML 为根据inspect 生成的草稿(端口/挂载/环境变量/网络),用作备份参考,导入前请人工核对。compose 可能含环境变量原值(含密码),注意保管。'),
-				E('h4', {}, 'docker-compose.yml(草稿)'),
-				pre(composeTxt),
-				E('div', { style: 'margin:6px 0 12px' }, [
-					E('button', {
-						'class': 'btn cbi-button cbi-button-apply',
-						click: function() { download(name + '.compose.yml', composeTxt); }
-					}, '下载 compose.yml'),
-					E('button', {
-						'class': 'btn cbi-button cbi-button-action',
-						style: 'margin-left:8px',
-						click: function() { download(name + '.inspect.json', inspectTxt); }
-					}, '下载 inspect.json')
-				]),
-				E('div', { 'class': 'right' }, [
-					E('button', { 'class': 'btn', click: ui.hideModal }, '关闭')
-				])
-			]);
-		}).catch(function(e) { notify(String(e), 'danger'); });
 	},
 
 	openCreate: function() {
 		var self = this;
 		var inputCss = 'width:100%;font-family:monospace;font-size:12px';
 
-		// --- CLI paste box ---
 		var cliBox = E('textarea', {
 			placeholder: "例如:\ndocker run -d --name redis -p 6379:6379 -v /opt/redis:/data --restart unless-stopped redis:alpine",
 			style: 'width:100%;height:64px;font-family:monospace;font-size:12px'
 		});
 		var parseResult = E('span', { style: 'margin-left:8px;font-size:12px' }, '');
 
-		// --- form fields ---
 		var fImage = E('input', { 'class': 'cbi-input-text', list: 'dockermort-imagelist', style: inputCss, placeholder: '例如: redis:alpine' });
-		var fName = E('input', { 'class': 'cbi-input-text', style: inputCss, placeholder: '留空随机生成' });
+		var fName = E('input', { 'class': 'cbi-input-text', style: inputCss, placeholder: '必填,作为 compose 项目名和容器名' });
 		var fHost = E('input', { 'class': 'cbi-input-text', style: inputCss, placeholder: '可选' });
 		var fUser = E('input', { 'class': 'cbi-input-text', style: inputCss, placeholder: '例如: 1000 或 root' });
 		var fWorkdir = E('input', { 'class': 'cbi-input-text', style: inputCss, placeholder: '可选' });
@@ -429,26 +571,54 @@ return view.extend({
 			});
 		});
 
-		function addDynButton(label, containerId, placeholder) {
+		function dynRow(containerId, placeholder, value) {
+			var c = document.getElementById(containerId);
+			if (!c) return;
+			var row = E('div', { style: 'display:flex;gap:6px;margin-bottom:6px' }, [
+				E('input', {
+					type: 'text', 'class': 'cbi-input-text',
+					style: 'flex:1;font-family:monospace;font-size:12px',
+					placeholder: placeholder,
+					value: value || ''
+				}),
+				E('button', {
+					'class': 'btn cbi-button cbi-button-negative',
+					style: 'padding:0 10px',
+					click: function() { c.removeChild(row); }
+				}, '×')
+			]);
+			c.appendChild(row);
+		}
+		function dynAddBtn(label, id, ph) {
 			return E('button', {
 				'class': 'btn cbi-button cbi-button-neutral',
 				style: 'font-size:11px;padding:1px 8px;margin:2px 0',
-				click: function() { dynAddRow(containerId, placeholder, ''); }
+				click: function() { dynRow(id, ph, ''); }
 			}, '+ ' + label);
 		}
-		function clearDyn(id) {
+		function dynCollect(id) {
+			var out = [];
+			var inputs = document.getElementById(id).querySelectorAll('input');
+			for (var i = 0; i < inputs.length; i++) {
+				var v = inputs[i].value.trim();
+				if (v) out.push(v);
+			}
+			return out;
+		}
+		function fillDyn(id, items, ph) {
 			var c = document.getElementById(id);
 			while (c.firstChild) c.removeChild(c.firstChild);
+			(items || []).forEach(function(v) { dynRow(id, ph, v); });
 		}
-		function fillDyn(id, arr, placeholder) {
-			clearDyn(id);
-			(arr || []).forEach(function(v) { dynAddRow(id, placeholder, v); });
+		function fieldRow(label, control, hint) {
+			return E('div', { style: 'display:flex;align-items:flex-start;gap:10px;margin-bottom:6px' }, [
+				E('label', { style: 'flex:0 0 110px;padding-top:5px;text-align:right;opacity:.85' }, label),
+				E('div', { style: 'flex:1' }, [ control, hint ? E('div', { style: 'font-size:11px;opacity:.6;margin-top:2px' }, hint) : E('span') ])
+			]);
 		}
 
 		function doParse() {
-			var line = cliBox.value;
-			if (!line.trim()) { parseResult.textContent = '请先粘贴命令'; return; }
-			var r = parseDockerRun(line);
+			var r = parseDockerRun(cliBox.value);
 			var s = r.spec;
 			if (s.image) fImage.value = s.image;
 			if (s.name) fName.value = s.name;
@@ -466,20 +636,20 @@ return view.extend({
 			fillDyn('dockermort-new-caps', s.cap_add, '例如 NET_ADMIN');
 			parseResult.textContent = r.unknown.length
 				? '已解析,未识别的参数已忽略: ' + r.unknown.join(', ')
-				: '解析完成,请检查表单后确认';
-			parseResult.style.color = r.unknown.length ? '#c8a020' : '#2e9e5b';
+				: '解析完成,请检查表单后创建';
+			parseResult.style.color = r.unknown.length ? '#b45309' : '#1f9d55';
 		}
 
 		var form = E('div', { style: 'max-height:62vh;overflow:auto;padding-right:6px' }, [
 			E('div', { 'class': 'cbi-section-descr', style: 'margin-bottom:8px' },
-				'粘贴一条 docker run 命令,自动填表;或者直接手填。加 -d 可省略(创建后总是后台运行)。'),
+				'创建后会生成 compose 文件到 /etc/docker-stacks/<名称>/docker-compose.yml 并 docker compose up -d。粘贴 docker run 命令可自动填表。'),
 			cliBox,
 			E('div', { style: 'margin:4px 0 12px' }, [
 				E('button', { 'class': 'btn cbi-button cbi-button-action', click: doParse }, '解析填入'),
 				parseResult
 			]),
 			fieldRow('镜像*', fImage),
-			fieldRow('名称', fName),
+			fieldRow('名称*', fName),
 			fieldRow('主机名', fHost),
 			fieldRow('用户', fUser),
 			fieldRow('工作目录', fWorkdir),
@@ -489,16 +659,16 @@ return view.extend({
 			fieldRow('特权模式', fPriv, '等同 --privileged,慎用'),
 			E('div', { style: 'margin:10px 0 4px;font-weight:bold' }, '端口映射'),
 			E('div', { id: 'dockermort-new-ports' }),
-			addDynButton('添加端口', 'dockermort-new-ports', '8080:80'),
+			dynAddBtn('添加端口', 'dockermort-new-ports', '8080:80'),
 			E('div', { style: 'margin:10px 0 4px;font-weight:bold' }, '挂载'),
 			E('div', { id: 'dockermort-new-vols' }),
-			addDynButton('添加挂载', 'dockermort-new-vols', '/host/path:/container/path'),
+			dynAddBtn('添加挂载', 'dockermort-new-vols', '/host/path:/container/path'),
 			E('div', { style: 'margin:10px 0 4px;font-weight:bold' }, '环境变量'),
 			E('div', { id: 'dockermort-new-envs' }),
-			addDynButton('添加变量', 'dockermort-new-envs', 'KEY=VALUE'),
+			dynAddBtn('添加变量', 'dockermort-new-envs', 'KEY=VALUE'),
 			E('div', { style: 'margin:10px 0 4px;font-weight:bold' }, 'Capabilities'),
 			E('div', { id: 'dockermort-new-caps' }),
-			addDynButton('添加 cap', 'dockermort-new-caps', 'NET_ADMIN'),
+			dynAddBtn('添加 cap', 'dockermort-new-caps', 'NET_ADMIN'),
 			E('div', { style: 'margin:10px 0 4px;font-weight:bold' }, '启动命令(可选)'),
 			fCmd
 		]);
@@ -528,39 +698,60 @@ return view.extend({
 							cap_add: dynCollect('dockermort-new-caps')
 						};
 						if (!spec.image) { notify('镜像不能为空', 'warning'); return; }
+						if (!spec.name) { notify('名称不能为空(将用作 compose 项目名)', 'warning'); return; }
 						ui.hideModal();
 						notify('正在创建 ' + spec.image + ' …', 'info');
 						callCreate(spec).then(function(res) {
 							res = res || {};
 							if (res.ok) {
-								notify('容器已创建并启动', 'info');
+								notify('容器已创建并启动（compose: ' + (res.compose_file || '') + '）', 'info');
 							} else {
 								self.showOutput('创建失败', res);
 							}
-							self.refreshAll();
+							self.refreshTable();
 						}).catch(function(e) { notify(String(e), 'danger'); });
 					}
 				}, '创建并启动')
 			])
 		]);
 
-		// 默认各放一行空白
 		[ 'dockermort-new-ports', 'dockermort-new-vols', 'dockermort-new-envs', 'dockermort-new-caps' ].forEach(function(id) {
 			var ph = { 'dockermort-new-ports': '8080:80', 'dockermort-new-vols': '/host:/container', 'dockermort-new-envs': 'KEY=VALUE', 'dockermort-new-caps': 'NET_ADMIN' }[id];
-			dynAddRow(id, ph, '');
+			dynRow(id, ph, '');
 		});
+	},
+
+	showOutput: function(title, res) {
+		var text = (res.error ? '错误: ' + res.error + '\n\n' : '') + (res.output || '(无输出)');
+		if (res.ok === false) text = '【未成功】\n' + text;
+		if (res.note) text += '\n\n' + res.note;
+		ui.showModal(title, [
+			E('pre', {
+				style: 'white-space:pre-wrap;word-break:break-all;max-height:60vh;overflow:auto;background:#111;color:#d4d4d4;padding:12px;border-radius:4px;font-size:11px;line-height:1.45'
+			}, [ text ]),
+			E('div', { 'class': 'right' }, [
+				E('button', {
+					'class': 'btn cbi-button cbi-button-action',
+					click: function() {
+						if (navigator.clipboard) navigator.clipboard.writeText(text);
+						notify('已复制到剪贴板', 'info');
+					}
+				}, '复制'),
+				E('button', { 'class': 'btn', style: 'margin-left:6px', click: ui.hideModal }, '关闭')
+			])
+		]);
 	},
 
 	render: function() {
 		var self = this;
 		var cmdInput = E('input', {
 			type: 'text',
-			'class': 'cbi-input-text',
-			placeholder: '例如: docker ps -a --format "{{.Names}}"    或    docker compose -f /etc/docker-stacks/portainer/docker-compose.yml ps',
-			style: 'width:100%;font-family:monospace'
+			'class': 'dm-inp',
+			placeholder: '例如: docker ps -a --format "{{.Names}}"',
+			style: 'flex:1;min-width:220px'
 		});
 		var cmdOut = E('pre', {
-			style: 'display:none;white-space:pre-wrap;background:#111;color:#d4d4d4;padding:10px;border-radius:4px;font-size:12px;max-height:50vh;overflow:auto;margin-top:8px'
+			style: 'display:none;white-space:pre-wrap;background:#111;color:#d4d4d4;padding:10px;border-radius:6px;font-size:11px;max-height:50vh;overflow:auto;margin-top:8px'
 		});
 
 		function runCmd() {
@@ -577,51 +768,20 @@ return view.extend({
 		}
 		cmdInput.addEventListener('keydown', function(ev) { if (ev.key === 'Enter') runCmd(); });
 
-		var view = E('div', { 'class': 'dockermort cbi-map' }, [ E('style', {}, COMPACT_CSS),
-			E('h2', {}, '容器'),
-			E('div', { 'class': 'cbi-section' }, [
-				E('div', { style: 'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px' }, [
-					E('h3', { style: 'margin:0' }, '容器'),
-					E('div', {}, [
-						E('span', { id: 'dockermort-summary', style: 'margin-right:10px;opacity:.8' }, '加载中…'),
-						E('button', {
-							'class': 'btn cbi-button cbi-button-apply',
-							style: 'padding:2px 12px;margin-right:6px',
-							click: function() { self.openCreate(); }
-						}, '+ 新建容器'),
-						E('button', {
-							'class': 'btn cbi-button cbi-button-action',
-							style: 'padding:2px 12px',
-							click: function() { self.refreshTable(); }
-						}, '刷新')
-					])
-				]),
-				E('table', { 'class': 'table', style: 'width:100%;margin-top:8px' }, [
-					E('thead', {}, E('tr', { 'class': 'tr table-titles' }, [
-						E('th', { 'class': 'th', style: 'width:26%' }, '容器 / 镜像'),
-						E('th', { 'class': 'th', style: 'width:13%' }, '状态'),
-						E('th', { 'class': 'th', style: 'width:26%' }, '端口'),
-						E('th', { 'class': 'th', style: 'width:11%' }, 'Compose'),
-						E('th', { 'class': 'th', style: 'width:24%' }, '操作')
-					])),
-					E('tbody', { id: 'dockermort-rows' })
-				])
-			]),
+		var searchInput = E('input', {
+			type: 'text',
+			'class': 'dm-inp',
+			placeholder: '搜索容器 / 镜像 / 端口…',
+			style: 'width:180px;padding-left:10px;background:var(--dm-panel)'
+		});
+		searchInput.addEventListener('input', function() {
+			self.filter = searchInput.value;
+			self.renderRows();
+			self.updateSelectAll();
+		});
 
-			E('div', { 'class': 'cbi-section' }, [
-				E('h3', {}, 'Docker 命令行'),
-				E('p', { style: 'opacity:.75;margin-top:0' },
-					'仅限 docker 开头的单条命令,禁用管道/重定向/链接;以 root 执行,120 秒超时,输出上限 256KB。'),
-				E('div', { style: 'display:flex;gap:8px' }, [
-					cmdInput,
-					E('button', { 'class': 'btn cbi-button cbi-button-apply', click: runCmd }, '执行')
-				]),
-				cmdOut
-			]),
-
-			E('datalist', { id: 'dockermort-imagelist' })
-		]);
-
+		this.refreshTable();
+		poll.add(function() { return self.refreshTable(); }, 5);
 		callImages().then(function(res) {
 			var dl = document.getElementById('dockermort-imagelist');
 			if (!dl || !res || !res.images) return;
@@ -633,10 +793,62 @@ return view.extend({
 			});
 		});
 
-		poll.add(function() { return self.refreshTable(); }, 5);
-		this.refreshTable();
+		return E('div', { 'class': 'dockermort' }, [
+			E('link', { 'rel': 'stylesheet', 'href': L.resource('dockermort/dockermort.css') + '?v=20261204c' }),
+			E('h2', { style: 'margin:0.4em 0 0.5em;font-size:18px' }, '容器'),
+			E('div', { 'class': 'dm-panel' }, [
+				E('div', { 'class': 'dm-panel-h' }, [
+					E('span', { 'class': 't' }, [ '全部容器', E('small', { id: 'dm-summary' }, '加载中…') ]),
+					E('span', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap' }, [
+						searchInput,
+						E('button', {
+							'class': 'dm-btn',
+							click: function() { self.refreshTable(); }
+						}, '刷新'),
+						E('button', {
+							'class': 'dm-btn dm-btn-pri',
+							click: function() { self.openCreate(); }
+						}, '+ 新建容器')
+					])
+				]),
+				E('div', { 'class': 'dm-tablewrap' }, [
+					E('table', { 'class': 'dm-table' }, [
+						E('thead', {}, E('tr', {}, [
+							E('th', { style: 'width:34px' }, [
+								E('input', {
+									'class': 'dm-chk', type: 'checkbox', id: 'dm-select-all', 'aria-label': '全选',
+									change: function(ev) { self.toggleSelectAll(ev.target.checked); }
+								})
+							]),
+							E('th', {}, '容器'),
+							E('th', {}, '状态'),
+							E('th', {}, '网络'),
+							E('th', {}, '端口'),
+							E('th', { style: 'width:110px' }, '操作')
+						])),
+						E('tbody', { id: 'dm-rows' })
+					])
+				]),
+				E('div', { 'class': 'dm-batchbar', id: 'dm-batchbar' }, [
+					E('span', {}, [ '已选 ', E('span', { 'class': 'dm-sel-n', id: 'dm-sel-n' }, '0'), ' 项' ]),
+					E('button', { 'class': 'dm-btn dm-btn-danger', id: 'dm-batch-del', disabled: 'disabled', click: function() { self.batchDo('delete'); } }, '删除'),
+					E('button', { 'class': 'dm-btn', id: 'dm-batch-upgrade', disabled: 'disabled', click: function() { self.batchDo('upgrade'); } }, '升级'),
+					E('button', { 'class': 'dm-btn', id: 'dm-batch-export', disabled: 'disabled', click: function() { self.batchDo('export'); } }, '导出'),
+					E('span', { 'class': 'dm-hint' }, '删除=docker rm -f · 升级=pull + 重建/compose up · 导出=打包 inspect+compose 为 JSON')
+				])
+			]),
 
-		return view;
+			E('div', { 'class': 'dm-panel' }, [
+				E('div', { 'class': 'dm-panel-h' }, [ E('span', { 'class': 't' }, 'Docker 命令行') ]),
+				E('div', { 'class': 'dm-panel-b' }, [
+					E('p', { style: 'opacity:.75;margin:0 0 8px;font-size:12px' },
+						'仅限 docker 开头的单条命令,禁用管道/重定向/链接;以 root 执行,120 秒超时,输出上限 256KB。'),
+					E('div', { style: 'display:flex;gap:8px' }, [ cmdInput, E('button', { 'class': 'dm-btn dm-btn-pri', click: runCmd }, '执行') ]),
+					cmdOut
+				])
+			]),
+
+			E('datalist', { id: 'dockermort-imagelist' })
+		]);
 	}
 });
-
