@@ -1,0 +1,121 @@
+{
+	"admin/services/mortdocker": {
+		"title": "Docker 管理",
+		"order": 45,
+		"action": {
+			"type": "firstchild"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-mortdocker"
+			],
+			"fs": {
+				"/usr/bin/docker": "executable"
+			}
+		}
+	},
+	"admin/services/mortdocker/overview": {
+		"title": "概览",
+		"order": 1,
+		"action": {
+			"type": "view",
+			"path": "mortdocker/overview"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-mortdocker"
+			]
+		}
+	},
+	"admin/services/mortdocker/config": {
+		"title": "配置",
+		"order": 2,
+		"action": {
+			"type": "view",
+			"path": "mortdocker/config"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-mortdocker"
+			]
+		}
+	},
+	"admin/services/mortdocker/containers": {
+		"title": "容器",
+		"order": 3,
+		"action": {
+			"type": "view",
+			"path": "mortdocker/containers"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-mortdocker"
+			]
+		}
+	},
+	"admin/services/mortdocker/images": {
+		"title": "镜像",
+		"order": 4,
+		"action": {
+			"type": "view",
+			"path": "mortdocker/images"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-mortdocker"
+			]
+		}
+	},
+	"admin/services/mortdocker/networks": {
+		"title": "网络",
+		"order": 5,
+		"action": {
+			"type": "view",
+			"path": "mortdocker/networks"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-mortdocker"
+			]
+		}
+	},
+	"admin/services/mortdocker/volumes": {
+		"title": "卷标",
+		"order": 6,
+		"action": {
+			"type": "view",
+			"path": "mortdocker/volumes"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-mortdocker"
+			]
+		}
+	},
+	"admin/services/mortdocker/events": {
+		"title": "事件",
+		"order": 7,
+		"action": {
+			"type": "view",
+			"path": "mortdocker/events"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-mortdocker"
+			]
+		}
+	},
+	"admin/services/mortdocker/container/*": {
+		"title": "容器详情",
+		"title_hide": true,
+		"action": {
+			"type": "view",
+			"path": "mortdocker/container"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-mortdocker"
+			]
+		}
+	}
+}

@@ -1,0 +1,44 @@
+{
+	"luci-app-mortdocker": {
+		"description": "Grant access to the MortOP docker management backend",
+		"read": {
+			"ubus": {
+				"mortdocker": [
+					"list",
+					"logs",
+					"export",
+					"images",
+					"networks",
+					"status",
+					"networks_health",
+					"volumes",
+					"events",
+					"config_get"
+				],
+				"file": [
+					"list",
+					"stat"
+				]
+			}
+		},
+		"write": {
+			"ubus": {
+				"mortdocker": [
+					"action",
+					"exec",
+					"update",
+					"create",
+					"image_pull",
+					"image_remove",
+					"image_prune",
+					"docker0_fix",
+					"set_auto_start",
+					"volume_remove",
+					"dockerd_action",
+					"config_set",
+					"console_start"
+				]
+			}
+		}
+	}
+}
