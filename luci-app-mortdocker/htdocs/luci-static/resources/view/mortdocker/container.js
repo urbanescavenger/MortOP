@@ -8,7 +8,11 @@ var COMPACT_CSS = '.mortdocker .md-label { font-weight:600; opacity:.85; width:1
 	+ '.mortdocker .cbi-button { padding:1px 8px !important; font-size:11px !important; line-height:1.6 !important; }'
 	+ '.mortdocker h2 { margin:0.5em 0 0.6em; font-size:18px; }'
 	+ '.mortdocker h3 { margin:0.4em 0 0.4em; font-size:15px; }'
-	+ '.mortdocker .md-back { opacity:.8; text-decoration:none; }';
+	+ '.mortdocker .md-back { opacity:.8; text-decoration:none; }'
+	+ '.mortdocker .md-tabs { display:flex; gap:2px; border-bottom:2px solid rgba(128,128,128,.25); margin:2px 0 10px; }'
+	+ '.mortdocker .md-tab { padding:6px 18px; cursor:pointer; border:none; background:transparent; color:inherit; opacity:.6; border-bottom:2px solid transparent; margin-bottom:-2px; font-size:13px; border-radius:6px 6px 0 0; }'
+	+ '.mortdocker .md-tab:hover { opacity:1; background:rgba(128,128,128,.12); }'
+	+ '.mortdocker .md-tab.active { opacity:1; font-weight:700; border-bottom-color:#3b6fd6; }';
 
 var callExport = rpc.declare({ object: 'mortdocker', method: 'export', params: [ 'name' ],           expect: {} });
 var callLogs   = rpc.declare({ object: 'mortdocker', method: 'logs',   params: [ 'name', 'tail' ],   expect: {} });
@@ -66,6 +70,17 @@ return view.extend({
 			actionBtn('导出', 'cbi-button-neutral', function() { self.doExport(); })
 		]);
 
+		var switchTab = function(id) {
+			var bar = document.getElementById('md-tabs');
+			if (bar) bar.querySelectorAll('.md-tab').forEach(function(b) {
+				b.classList.toggle('active', b.getAttribute('data-tab') === id);
+			});
+			['md-tab-overview', 'md-tab-logs', 'md-tab-console'].forEach(function(pid) {
+				var p = document.getElementById(pid);
+				if (p) p.style.display = (pid === id) ? '' : 'none';
+			});
+		};
+
 		// ---- overview table
 		var infoBody = E('tbody', {}, [
 			E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td', colspan: 2, style: 'opacity:.6' }, '读取中…') ])
@@ -102,41 +117,45 @@ return view.extend({
 			E('p', { style: 'opacity:.75;margin:0 0 6px' }, '在本页管理该容器:查看概览、日志、控制台,执行启停、升级、导出。'),
 			actionRow,
 
-			E('div', { 'class': 'cbi-section' }, [
-				E('h3', {}, '概览'),
-				E('table', { 'class': 'table', style: 'width:100%' }, [ infoBody ])
-			]),
+		E('div', { 'class': 'md-tabs', id: 'md-tabs' }, [
+			E('button', { 'class': 'md-tab active', 'data-tab': 'md-tab-overview', click: function() { switchTab('md-tab-overview'); } }, '概览'),
+			E('button', { 'class': 'md-tab', 'data-tab': 'md-tab-logs', click: function() { switchTab('md-tab-logs'); } }, '日志'),
+			E('button', { 'class': 'md-tab', 'data-tab': 'md-tab-console', click: function() { switchTab('md-tab-console'); } }, '控制台')
+		]),
 
-			E('div', { 'class': 'cbi-section' }, [
-				E('div', { style: 'display:flex;justify-content:space-between;align-items:center;margin-bottom:6px' }, [
-					E('h3', { style: 'margin:0' }, '日志'),
-					E('span', {}, [
-						tailSel,
-						E('button', {
-							'class': 'btn cbi-button cbi-button-action',
-							style: 'margin-left:6px',
-							click: reloadLogs
-						}, '刷新')
-					])
-				]),
-				logPre
-			]),
+		E('div', { id: 'md-tab-overview', 'class': 'md-tabpane' }, [
+			E('table', { 'class': 'table', style: 'width:100%' }, [ infoBody ])
+		]),
 
-			E('div', { 'class': 'cbi-section' }, [
-				E('h3', {}, '控制台'),
-				E('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;align-items:center' }, [
-					E('input', { id: 'md-con-cmd', 'class': 'cbi-input-text', value: '/bin/sh', style: 'width:170px;font-family:monospace', placeholder: '/bin/sh' }),
-					E('input', { id: 'md-con-uid', 'class': 'cbi-input-text', value: '', style: 'width:110px', placeholder: 'uid(可选)' }),
-					E('input', { id: 'md-con-port', 'class': 'cbi-input-text', type: 'number', value: '7682', style: 'width:90px' }),
+		E('div', { id: 'md-tab-logs', 'class': 'md-tabpane', style: 'display:none' }, [
+			E('div', { style: 'display:flex;justify-content:space-between;align-items:center;margin-bottom:6px' }, [
+				E('span', { style: 'opacity:.7;font-size:12px' }, 'docker logs --tail N --timestamps'),
+				E('span', {}, [
+					tailSel,
 					E('button', {
-						'class': 'btn cbi-button cbi-button-apply',
-						click: function() { self.connectConsole(); }
-					}, '连接')
-				]),
-				E('p', { style: 'opacity:.7;font-size:12px;margin:4px 0 0' },
-					'对应 docker exec -it <容器> <cmd>。ttyd 随连接启动,断开后自动退出(--once);uid 留空用 root。'),
-				E('iframe', { id: 'md-con-frame', style: 'display:none;width:100%;height:480px;border:1px solid rgba(128,128,128,.4);border-radius:4px;margin-top:8px' })
-			])
+						'class': 'btn cbi-button cbi-button-action',
+						style: 'margin-left:6px',
+						click: reloadLogs
+					}, '刷新')
+				])
+			]),
+			logPre
+		]),
+
+		E('div', { id: 'md-tab-console', 'class': 'md-tabpane', style: 'display:none' }, [
+			E('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;align-items:center' }, [
+				E('input', { id: 'md-con-cmd', 'class': 'cbi-input-text', value: '/bin/sh', style: 'width:170px;font-family:monospace', placeholder: '/bin/sh' }),
+				E('input', { id: 'md-con-uid', 'class': 'cbi-input-text', value: '', style: 'width:110px', placeholder: 'uid(可选)' }),
+				E('input', { id: 'md-con-port', 'class': 'cbi-input-text', type: 'number', value: '7682', style: 'width:90px' }),
+				E('button', {
+					'class': 'btn cbi-button cbi-button-apply',
+					click: function() { self.connectConsole(); }
+				}, '连接')
+			]),
+			E('p', { style: 'opacity:.7;font-size:12px;margin:6px 0 0' },
+				'对应 docker exec -it <容器> <cmd>。ttyd 随连接启动,断开后自动退出(--once);uid 留空用 root。'),
+			E('iframe', { id: 'md-con-frame', style: 'display:none;width:100%;height:480px;border:1px solid rgba(128,128,128,.4);border-radius:4px;margin-top:8px' })
+		])
 		]);
 
 		// fill overview
