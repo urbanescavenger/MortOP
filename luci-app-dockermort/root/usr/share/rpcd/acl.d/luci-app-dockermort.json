@@ -1,9 +1,9 @@
 {
-	"luci-app-mortdocker": {
+	"luci-app-dockermort": {
 		"description": "Grant access to the MortOP docker management backend",
 		"read": {
 			"ubus": {
-				"mortdocker": [
+				"dockermort": [
 					"list",
 					"logs",
 					"export",
@@ -23,7 +23,7 @@
 		},
 		"write": {
 			"ubus": {
-				"mortdocker": [
+				"dockermort": [
 					"action",
 					"exec",
 					"update",

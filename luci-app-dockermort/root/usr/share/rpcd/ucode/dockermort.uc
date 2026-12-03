@@ -1,6 +1,6 @@
 'use strict';
 
-// rpcd backend for luci-app-mortdocker.
+// rpcd backend for luci-app-dockermort.
 // Thin wrappers around the docker CLI + inspect; no external deps.
 
 const fs = require('fs');
@@ -686,7 +686,7 @@ function console_start(name, cmd, port, uid, tls) {
 		return { error: '端口需在 1024-65535 之间' };
 
 	// 清理同端口旧 ttyd
-	let cleanup = 'for pid in $(pgrep -f "ttyd.*-p ' + pnum + ' " 2>/dev/null); do kill $pid 2>/dev/null; done; sleep 0.3';
+	let cleanup = 'for pid in $(pgrep -f "ttyd.*-p ' + pnum + ' " 2>/dev/null); do kill $pid 2>/dev/null; done; sleep 1';
 	run(cleanup, 5);
 
 	let uid_s = trim('' + (uid || ''));
@@ -695,19 +695,23 @@ function console_start(name, cmd, port, uid, tls) {
 	let cmdline = 'nohup ttyd -q -d 2 --once --writable -p ' + pnum + tls_flags
 		+ ' docker -H unix:///var/run/docker.sock exec -it' + uid_part
 		+ ' ' + shquote(name) + ' ' + shquote(c)
-		+ ' </dev/null >/tmp/mortdocker-ttyd-' + pnum + '.log 2>&1 &';
+		+ ' </dev/null >/tmp/dockermort-ttyd-' + pnum + '.log 2>&1 &';
 	let r = run(cmdline, 8);
 
-	// 等待并验证端口可访问
+	// 等待并验证端口可访问(busybox sleep 不支持小数,用循环+sleep 1)
 	let scheme = tls ? 'https' : 'http';
-	for (let i = 0; i < 12; i++) {
-		let chk = run('curl -sk -o /dev/null -w %{http_code} ' + scheme + '://127.0.0.1:' + pnum + '/', 5);
-		let code = trim(chk.output);
-		if (code == '200' || code == '301' || code == '302' || code == '403')
-			return { ok: true, port: pnum, tls: !!tls };
-		run('sleep 0.25', 2);
-	}
-	return { ok: false, error: 'ttyd 启动后端口未就绪,详见 /tmp/mortdocker-ttyd-' + pnum + '.log', rc: r.rc };
+	let chk = run(
+		'url=' + shquote(scheme + '://127.0.0.1:' + pnum + '/') + ';'
+		+ ' for i in $(seq 1 12); do'
+		+ '   code=$(curl -sk -m 1 -o /dev/null -w "%{http_code}" "$url");'
+		+ '   case "$code" in 200|301|302|403) echo ready; exit 0;; esac;'
+		+ '   sleep 1;'
+		+ ' done; echo timeout',
+		15);
+	let out = trim(chk.output || '');
+	if (index(out, 'ready') >= 0)
+		return { ok: true, port: pnum, tls: !!tls };
+	return { ok: false, error: 'ttyd 启动后端口未就绪(probe=' + out + '),详见 /tmp/dockermort-ttyd-' + pnum + '.log', rc: r.rc };
 }
 
 function dockerd_status() {
@@ -1024,7 +1028,7 @@ function dockerd_action(action) {
 }
 
 return {
-	mortdocker: {
+	dockermort: {
 		list:    { call: function() { return list_containers(); } },
 		action:  { args: { name: '', action: '' },
 		           call: function(req) { return container_action(req.args.name, req.args.action); } },

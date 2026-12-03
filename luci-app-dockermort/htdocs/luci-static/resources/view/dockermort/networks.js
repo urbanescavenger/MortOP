@@ -4,23 +4,23 @@
 'require ui';
 
 // shared compact table styling (passwall-style density)
-var COMPACT_CSS = '.mortdocker .cbi-section { overflow-x:auto; -webkit-overflow-scrolling:touch; }'
-	+ '.mortdocker table.table { width:100%; min-width:640px; table-layout:auto; }'
-	+ '.mortdocker table.table td, .mortdocker table.table th {'
+var COMPACT_CSS = '.dockermort .cbi-section { overflow-x:auto; -webkit-overflow-scrolling:touch; }'
+	+ '.dockermort table.table { width:100%; min-width:640px; table-layout:auto; }'
+	+ '.dockermort table.table td, .dockermort table.table th {'
 	+ '  padding:3px 8px !important; font-size:12px !important; vertical-align:middle;'
 	+ '  white-space:nowrap;'
 	+ '}'
-	+ '.mortdocker .cbi-button { padding:1px 8px !important; font-size:11px !important; line-height:1.6 !important; }'
-	+ '.mortdocker h2 { margin:0.5em 0 0.6em; font-size:18px; }'
-	+ '.mortdocker h3 { margin:0.2em 0; font-size:15px; }'
+	+ '.dockermort .cbi-button { padding:1px 8px !important; font-size:11px !important; line-height:1.6 !important; }'
+	+ '.dockermort h2 { margin:0.5em 0 0.6em; font-size:18px; }'
+	+ '.dockermort h3 { margin:0.2em 0; font-size:15px; }'
 	+ '@media (max-width: 700px) {'
-	+ '  .mortdocker table.table td, .mortdocker table.table th { padding:3px 6px !important; font-size:11px !important; }'
-	+ '  .mortdocker table.table { min-width:560px; }'
-	+ '  .mortdocker .md-label { width:96px; }'
-	+ '  .mortdocker h2 { font-size:16px; }'
+	+ '  .dockermort table.table td, .dockermort table.table th { padding:3px 6px !important; font-size:11px !important; }'
+	+ '  .dockermort table.table { min-width:560px; }'
+	+ '  .dockermort .md-label { width:96px; }'
+	+ '  .dockermort h2 { font-size:16px; }'
 	+ '}';
 
-var callNetHealth = rpc.declare({ object: 'mortdocker', method: 'networks_health', expect: {} });
+var callNetHealth = rpc.declare({ object: 'dockermort', method: 'networks_health', expect: {} });
 
 function notify(msg, level) {
 	ui.addNotification(null, E('p', {}, msg), level || 'info');
@@ -72,7 +72,7 @@ return view.extend({
 
 		this.refresh();
 
-		return E('div', { 'class': 'mortdocker cbi-map' }, [ E('style', {}, COMPACT_CSS),
+		return E('div', { 'class': 'dockermort cbi-map' }, [ E('style', {}, COMPACT_CSS),
 			E('h2', {}, '网络'),
 			E('div', { 'class': 'cbi-section' }, [
 				E('p', { style: 'opacity:.75;margin-top:0' },

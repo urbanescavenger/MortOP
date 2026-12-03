@@ -4,33 +4,33 @@
 'require ui';
 
 // shared compact table styling (passwall-style density)
-var COMPACT_CSS = '.mortdocker .cbi-section { overflow-x:auto; -webkit-overflow-scrolling:touch; }'
-	+ '.mortdocker table.table { width:100%; min-width:640px; table-layout:auto; }'
-	+ '.mortdocker table.table td, .mortdocker table.table th {'
+var COMPACT_CSS = '.dockermort .cbi-section { overflow-x:auto; -webkit-overflow-scrolling:touch; }'
+	+ '.dockermort table.table { width:100%; min-width:640px; table-layout:auto; }'
+	+ '.dockermort table.table td, .dockermort table.table th {'
 	+ '  padding:3px 8px !important; font-size:12px !important; vertical-align:middle;'
 	+ '  white-space:nowrap;'
 	+ '}'
-	+ '.mortdocker .cbi-button { padding:1px 8px !important; font-size:11px !important; line-height:1.6 !important; }'
-	+ '.mortdocker h2 { margin:0.5em 0 0.6em; font-size:18px; }'
-	+ '.mortdocker h3 { margin:0.2em 0; font-size:15px; }'
-	+ '.mortdocker table.info-table td, .mortdocker table.info-table th {'
+	+ '.dockermort .cbi-button { padding:1px 8px !important; font-size:11px !important; line-height:1.6 !important; }'
+	+ '.dockermort h2 { margin:0.5em 0 0.6em; font-size:18px; }'
+	+ '.dockermort h3 { margin:0.2em 0; font-size:15px; }'
+	+ '.dockermort table.info-table td, .dockermort table.info-table th {'
 	+ '  padding:10px 18px !important; font-size:14px !important; line-height:1.8; white-space:normal;'
 	+ '}'
-	+ '.mortdocker table.info-table td:first-child { width:36%; font-weight:500; }'
-	+ '.mortdocker table.info-table tr:nth-child(even) td { background: rgba(128,128,128,.06); }'
-	+ '.mortdocker table.info-table th { font-size:14px !important; text-align:center; }'
+	+ '.dockermort table.info-table td:first-child { width:36%; font-weight:500; }'
+	+ '.dockermort table.info-table tr:nth-child(even) td { background: rgba(128,128,128,.06); }'
+	+ '.dockermort table.info-table th { font-size:14px !important; text-align:center; }'
 	+ '@media (max-width: 700px) {'
-	+ '  .mortdocker table.table td, .mortdocker table.table th { padding:3px 6px !important; font-size:11px !important; }'
-	+ '  .mortdocker table.table { min-width:560px; }'
-	+ '  .mortdocker h2 { font-size:16px; }'
+	+ '  .dockermort table.table td, .dockermort table.table th { padding:3px 6px !important; font-size:11px !important; }'
+	+ '  .dockermort table.table { min-width:560px; }'
+	+ '  .dockermort h2 { font-size:16px; }'
 	+ '}';
 
-var callList     = rpc.declare({ object: 'mortdocker', method: 'list',            expect: {} });
-var callImages   = rpc.declare({ object: 'mortdocker', method: 'images',          expect: {} });
-var callNetworks = rpc.declare({ object: 'mortdocker', method: 'networks_health', expect: {} });
-var callVolumes  = rpc.declare({ object: 'mortdocker', method: 'volumes',         expect: {} });
-var callStatus   = rpc.declare({ object: 'mortdocker', method: 'status',          expect: {} });
-var callDockerd  = rpc.declare({ object: 'mortdocker', method: 'dockerd_action',  params: [ 'action' ], expect: {} });
+var callList     = rpc.declare({ object: 'dockermort', method: 'list',            expect: {} });
+var callImages   = rpc.declare({ object: 'dockermort', method: 'images',          expect: {} });
+var callNetworks = rpc.declare({ object: 'dockermort', method: 'networks_health', expect: {} });
+var callVolumes  = rpc.declare({ object: 'dockermort', method: 'volumes',         expect: {} });
+var callStatus   = rpc.declare({ object: 'dockermort', method: 'status',          expect: {} });
+var callDockerd  = rpc.declare({ object: 'dockermort', method: 'dockerd_action',  params: [ 'action' ], expect: {} });
 
 function notify(msg, level) {
 	ui.addNotification(null, E('p', {}, msg), level || 'info');
@@ -120,7 +120,7 @@ return view.extend({
 			statCard('volume', '卷标', '…', '…')
 		]);
 
-		var infoTable = E('table', { 'class': 'table info-table', id: 'mortdocker-info' }, [
+		var infoTable = E('table', { 'class': 'table info-table', id: 'dockermort-info' }, [
 			E('tbody', {}, [
 				E('tr', { 'class': 'tr table-titles' }, [ E('th', { 'class': 'th', colspan: 2 }, '信息') ])
 			])
@@ -174,7 +174,7 @@ return view.extend({
 			renderInfo(st);
 		});
 
-		return E('div', { 'class': 'mortdocker cbi-map' }, [
+		return E('div', { 'class': 'dockermort cbi-map' }, [
 			E('style', {}, COMPACT_CSS),
 			E('h2', {}, '概览'),
 			E('div', { style: 'margin:0 0 10px' }, [

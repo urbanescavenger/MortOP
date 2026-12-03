@@ -6,31 +6,31 @@
 'require poll';
 
 // shared compact table styling (passwall-style density)
-var COMPACT_CSS = '.mortdocker .cbi-section { overflow-x:auto; -webkit-overflow-scrolling:touch; }'
-	+ '.mortdocker table.table { width:100%; min-width:640px; table-layout:auto; }'
-	+ '.mortdocker table.table td, .mortdocker table.table th {'
+var COMPACT_CSS = '.dockermort .cbi-section { overflow-x:auto; -webkit-overflow-scrolling:touch; }'
+	+ '.dockermort table.table { width:100%; min-width:640px; table-layout:auto; }'
+	+ '.dockermort table.table td, .dockermort table.table th {'
 	+ '  padding:3px 8px !important; font-size:12px !important; vertical-align:middle;'
 	+ '  white-space:nowrap;'
 	+ '}'
-	+ '.mortdocker .cbi-button { padding:1px 8px !important; font-size:11px !important; line-height:1.6 !important; }'
-	+ '.mortdocker h2 { margin:0.5em 0 0.6em; font-size:18px; }'
-	+ '.mortdocker h3 { margin:0.2em 0; font-size:15px; }'
+	+ '.dockermort .cbi-button { padding:1px 8px !important; font-size:11px !important; line-height:1.6 !important; }'
+	+ '.dockermort h2 { margin:0.5em 0 0.6em; font-size:18px; }'
+	+ '.dockermort h3 { margin:0.2em 0; font-size:15px; }'
 	+ '@media (max-width: 700px) {'
-	+ '  .mortdocker table.table td, .mortdocker table.table th { padding:3px 6px !important; font-size:11px !important; }'
-	+ '  .mortdocker table.table { min-width:560px; }'
-	+ '  .mortdocker .md-label { width:96px; }'
-	+ '  .mortdocker h2 { font-size:16px; }'
+	+ '  .dockermort table.table td, .dockermort table.table th { padding:3px 6px !important; font-size:11px !important; }'
+	+ '  .dockermort table.table { min-width:560px; }'
+	+ '  .dockermort .md-label { width:96px; }'
+	+ '  .dockermort h2 { font-size:16px; }'
 	+ '}';
 
-var callList     = rpc.declare({ object: 'mortdocker', method: 'list',         expect: {} });
-var callAction   = rpc.declare({ object: 'mortdocker', method: 'action',       params: [ 'name', 'action' ], expect: {} });
-var callLogs     = rpc.declare({ object: 'mortdocker', method: 'logs',         params: [ 'name', 'tail' ],   expect: {} });
-var callExec     = rpc.declare({ object: 'mortdocker', method: 'exec',         params: [ 'cmd' ],            expect: {} });
-var callUpdate   = rpc.declare({ object: 'mortdocker', method: 'update',       params: [ 'name' ],           expect: {} });
-var callExport   = rpc.declare({ object: 'mortdocker', method: 'export',       params: [ 'name' ],           expect: {} });
-var callNetworks = rpc.declare({ object: 'mortdocker', method: 'networks',     expect: {} });
-var callCreate   = rpc.declare({ object: 'mortdocker', method: 'create',       params: [ 'spec' ],           expect: {} });
-var callImages   = rpc.declare({ object: 'mortdocker', method: 'images',       expect: {} });
+var callList     = rpc.declare({ object: 'dockermort', method: 'list',         expect: {} });
+var callAction   = rpc.declare({ object: 'dockermort', method: 'action',       params: [ 'name', 'action' ], expect: {} });
+var callLogs     = rpc.declare({ object: 'dockermort', method: 'logs',         params: [ 'name', 'tail' ],   expect: {} });
+var callExec     = rpc.declare({ object: 'dockermort', method: 'exec',         params: [ 'cmd' ],            expect: {} });
+var callUpdate   = rpc.declare({ object: 'dockermort', method: 'update',       params: [ 'name' ],           expect: {} });
+var callExport   = rpc.declare({ object: 'dockermort', method: 'export',       params: [ 'name' ],           expect: {} });
+var callNetworks = rpc.declare({ object: 'dockermort', method: 'networks',     expect: {} });
+var callCreate   = rpc.declare({ object: 'dockermort', method: 'create',       params: [ 'spec' ],           expect: {} });
+var callImages   = rpc.declare({ object: 'dockermort', method: 'images',       expect: {} });
 
 function notify(msg, level) {
 	ui.addNotification(null, E('p', {}, msg), level || 'info');
@@ -206,13 +206,13 @@ return view.extend({
 
 	renderRows: function() {
 		var self = this;
-		var tbody = document.getElementById('mortdocker-rows');
+		var tbody = document.getElementById('dockermort-rows');
 		if (!tbody) return;
 		while (tbody.firstChild) tbody.removeChild(tbody.firstChild);
 
 		var running = 0;
 		this.containers.forEach(function(c) { if (c.state === 'running') running++; });
-		var summary = document.getElementById('mortdocker-summary');
+		var summary = document.getElementById('dockermort-summary');
 		if (summary)
 			summary.textContent = this.containers.length + ' 个容器 · ' + running + ' 运行中';
 
@@ -249,7 +249,7 @@ return view.extend({
 			tbody.appendChild(E('tr', { 'class': 'tr' }, [
 				E('td', { 'class': 'td' }, [
 					E('a', {
-						href: L.url('admin/services/mortdocker/container', c.name),
+						href: L.url('admin/services/dockermort/container', c.name),
 						style: 'font-weight:700;text-decoration:none;color:#4a7dc9;border-bottom:1px dotted currentColor'
 					}, c.name),
 					E('br'),
@@ -281,7 +281,7 @@ return view.extend({
 		var body = E('div', {}, [
 			E('div', { style: 'margin-bottom:8px' }, [
 				E('label', {}, '显示行数: '),
-				E('select', { id: 'mortdocker-tail' }, [
+				E('select', { id: 'dockermort-tail' }, [
 					E('option', { value: '100' }, '100'),
 					E('option', { value: '200', selected: 'selected' }, '200'),
 					E('option', { value: '500' }, '500'),
@@ -295,15 +295,15 @@ return view.extend({
 				}, '刷新')
 			]),
 			E('pre', {
-				id: 'mortdocker-logs',
+				id: 'dockermort-logs',
 				style: 'white-space:pre-wrap;max-height:60vh;overflow:auto;background:#111;color:#d4d4d4;padding:10px;border-radius:4px;font-size:12px'
 			}, [ '加载中…' ])
 		]);
 
 		function reload() {
-			var sel = document.getElementById('mortdocker-tail');
+			var sel = document.getElementById('dockermort-tail');
 			var tail = sel ? sel.value : '200';
-			var preEl = document.getElementById('mortdocker-logs');
+			var preEl = document.getElementById('dockermort-logs');
 			callLogs(name, tail).then(function(res) {
 				res = res || {};
 				preEl.textContent = res.output || res.error || '(空)';
@@ -406,7 +406,7 @@ return view.extend({
 		var parseResult = E('span', { style: 'margin-left:8px;font-size:12px' }, '');
 
 		// --- form fields ---
-		var fImage = E('input', { 'class': 'cbi-input-text', list: 'mortdocker-imagelist', style: inputCss, placeholder: '例如: redis:alpine' });
+		var fImage = E('input', { 'class': 'cbi-input-text', list: 'dockermort-imagelist', style: inputCss, placeholder: '例如: redis:alpine' });
 		var fName = E('input', { 'class': 'cbi-input-text', style: inputCss, placeholder: '留空随机生成' });
 		var fHost = E('input', { 'class': 'cbi-input-text', style: inputCss, placeholder: '可选' });
 		var fUser = E('input', { 'class': 'cbi-input-text', style: inputCss, placeholder: '例如: 1000 或 root' });
@@ -460,10 +460,10 @@ return view.extend({
 			if (s.network) fNetwork.value = s.network;
 			if (s.privileged) fPriv.checked = true;
 			if (s.command) fCmd.value = s.command;
-			fillDyn('mortdocker-new-ports', s.ports, '8080:80 或 127.0.0.1:8080:80/tcp');
-			fillDyn('mortdocker-new-vols', s.volumes, '/宿主机:/容器[:ro]');
-			fillDyn('mortdocker-new-envs', s.env, 'KEY=VALUE');
-			fillDyn('mortdocker-new-caps', s.cap_add, '例如 NET_ADMIN');
+			fillDyn('dockermort-new-ports', s.ports, '8080:80 或 127.0.0.1:8080:80/tcp');
+			fillDyn('dockermort-new-vols', s.volumes, '/宿主机:/容器[:ro]');
+			fillDyn('dockermort-new-envs', s.env, 'KEY=VALUE');
+			fillDyn('dockermort-new-caps', s.cap_add, '例如 NET_ADMIN');
 			parseResult.textContent = r.unknown.length
 				? '已解析,未识别的参数已忽略: ' + r.unknown.join(', ')
 				: '解析完成,请检查表单后确认';
@@ -488,17 +488,17 @@ return view.extend({
 			fieldRow('网络', fNetwork),
 			fieldRow('特权模式', fPriv, '等同 --privileged,慎用'),
 			E('div', { style: 'margin:10px 0 4px;font-weight:bold' }, '端口映射'),
-			E('div', { id: 'mortdocker-new-ports' }),
-			addDynButton('添加端口', 'mortdocker-new-ports', '8080:80'),
+			E('div', { id: 'dockermort-new-ports' }),
+			addDynButton('添加端口', 'dockermort-new-ports', '8080:80'),
 			E('div', { style: 'margin:10px 0 4px;font-weight:bold' }, '挂载'),
-			E('div', { id: 'mortdocker-new-vols' }),
-			addDynButton('添加挂载', 'mortdocker-new-vols', '/host/path:/container/path'),
+			E('div', { id: 'dockermort-new-vols' }),
+			addDynButton('添加挂载', 'dockermort-new-vols', '/host/path:/container/path'),
 			E('div', { style: 'margin:10px 0 4px;font-weight:bold' }, '环境变量'),
-			E('div', { id: 'mortdocker-new-envs' }),
-			addDynButton('添加变量', 'mortdocker-new-envs', 'KEY=VALUE'),
+			E('div', { id: 'dockermort-new-envs' }),
+			addDynButton('添加变量', 'dockermort-new-envs', 'KEY=VALUE'),
 			E('div', { style: 'margin:10px 0 4px;font-weight:bold' }, 'Capabilities'),
-			E('div', { id: 'mortdocker-new-caps' }),
-			addDynButton('添加 cap', 'mortdocker-new-caps', 'NET_ADMIN'),
+			E('div', { id: 'dockermort-new-caps' }),
+			addDynButton('添加 cap', 'dockermort-new-caps', 'NET_ADMIN'),
 			E('div', { style: 'margin:10px 0 4px;font-weight:bold' }, '启动命令(可选)'),
 			fCmd
 		]);
@@ -522,10 +522,10 @@ return view.extend({
 							network: fNetwork.value,
 							privileged: fPriv.checked,
 							command: fCmd.value.trim(),
-							ports: dynCollect('mortdocker-new-ports'),
-							volumes: dynCollect('mortdocker-new-vols'),
-							env: dynCollect('mortdocker-new-envs'),
-							cap_add: dynCollect('mortdocker-new-caps')
+							ports: dynCollect('dockermort-new-ports'),
+							volumes: dynCollect('dockermort-new-vols'),
+							env: dynCollect('dockermort-new-envs'),
+							cap_add: dynCollect('dockermort-new-caps')
 						};
 						if (!spec.image) { notify('镜像不能为空', 'warning'); return; }
 						ui.hideModal();
@@ -545,8 +545,8 @@ return view.extend({
 		]);
 
 		// 默认各放一行空白
-		[ 'mortdocker-new-ports', 'mortdocker-new-vols', 'mortdocker-new-envs', 'mortdocker-new-caps' ].forEach(function(id) {
-			var ph = { 'mortdocker-new-ports': '8080:80', 'mortdocker-new-vols': '/host:/container', 'mortdocker-new-envs': 'KEY=VALUE', 'mortdocker-new-caps': 'NET_ADMIN' }[id];
+		[ 'dockermort-new-ports', 'dockermort-new-vols', 'dockermort-new-envs', 'dockermort-new-caps' ].forEach(function(id) {
+			var ph = { 'dockermort-new-ports': '8080:80', 'dockermort-new-vols': '/host:/container', 'dockermort-new-envs': 'KEY=VALUE', 'dockermort-new-caps': 'NET_ADMIN' }[id];
 			dynAddRow(id, ph, '');
 		});
 	},
@@ -577,13 +577,13 @@ return view.extend({
 		}
 		cmdInput.addEventListener('keydown', function(ev) { if (ev.key === 'Enter') runCmd(); });
 
-		var view = E('div', { 'class': 'mortdocker cbi-map' }, [ E('style', {}, COMPACT_CSS),
+		var view = E('div', { 'class': 'dockermort cbi-map' }, [ E('style', {}, COMPACT_CSS),
 			E('h2', {}, '容器'),
 			E('div', { 'class': 'cbi-section' }, [
 				E('div', { style: 'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px' }, [
 					E('h3', { style: 'margin:0' }, '容器'),
 					E('div', {}, [
-						E('span', { id: 'mortdocker-summary', style: 'margin-right:10px;opacity:.8' }, '加载中…'),
+						E('span', { id: 'dockermort-summary', style: 'margin-right:10px;opacity:.8' }, '加载中…'),
 						E('button', {
 							'class': 'btn cbi-button cbi-button-apply',
 							style: 'padding:2px 12px;margin-right:6px',
@@ -604,7 +604,7 @@ return view.extend({
 						E('th', { 'class': 'th', style: 'width:11%' }, 'Compose'),
 						E('th', { 'class': 'th', style: 'width:24%' }, '操作')
 					])),
-					E('tbody', { id: 'mortdocker-rows' })
+					E('tbody', { id: 'dockermort-rows' })
 				])
 			]),
 
@@ -619,11 +619,11 @@ return view.extend({
 				cmdOut
 			]),
 
-			E('datalist', { id: 'mortdocker-imagelist' })
+			E('datalist', { id: 'dockermort-imagelist' })
 		]);
 
 		callImages().then(function(res) {
-			var dl = document.getElementById('mortdocker-imagelist');
+			var dl = document.getElementById('dockermort-imagelist');
 			if (!dl || !res || !res.images) return;
 			var seen = {};
 			res.images.forEach(function(img) {

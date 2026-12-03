@@ -5,35 +5,35 @@
 'require fs';
 
 // shared compact table styling (passwall-style density)
-var COMPACT_CSS = '.mortdocker .cbi-section { overflow-x:auto; -webkit-overflow-scrolling:touch; }'
-	+ '.mortdocker table.table { width:100%; min-width:640px; table-layout:auto; }'
-	+ '.mortdocker table.table td, .mortdocker table.table th {'
+var COMPACT_CSS = '.dockermort .cbi-section { overflow-x:auto; -webkit-overflow-scrolling:touch; }'
+	+ '.dockermort table.table { width:100%; min-width:640px; table-layout:auto; }'
+	+ '.dockermort table.table td, .dockermort table.table th {'
 	+ '  padding:3px 8px !important; font-size:12px !important; vertical-align:middle;'
 	+ '  white-space:nowrap;'
 	+ '}'
-	+ '.mortdocker .cbi-button { padding:1px 8px !important; font-size:11px !important; line-height:1.6 !important; }'
-	+ '.mortdocker h2 { margin:0.5em 0 0.6em; font-size:18px; }'
-	+ '.mortdocker h3 { margin:0.2em 0; font-size:15px; }'
-	+ '.mortdocker .md-label { display:inline-block; width:170px; padding-top:6px; vertical-align:top; opacity:.85; }'
-	+ '.mortdocker .md-input { width:420px; max-width:60vw; font-family:monospace; font-size:12px; }'
-	+ '.mortdocker .md-hint { font-size:11px; opacity:.6; margin-top:2px; }'
-	+ '.mortdocker .md-warn { color:#c0504d; }'
+	+ '.dockermort .cbi-button { padding:1px 8px !important; font-size:11px !important; line-height:1.6 !important; }'
+	+ '.dockermort h2 { margin:0.5em 0 0.6em; font-size:18px; }'
+	+ '.dockermort h3 { margin:0.2em 0; font-size:15px; }'
+	+ '.dockermort .md-label { display:inline-block; width:170px; padding-top:6px; vertical-align:top; opacity:.85; }'
+	+ '.dockermort .md-input { width:420px; max-width:60vw; font-family:monospace; font-size:12px; }'
+	+ '.dockermort .md-hint { font-size:11px; opacity:.6; margin-top:2px; }'
+	+ '.dockermort .md-warn { color:#c0504d; }'
 	+ '@media (max-width: 700px) {'
-	+ '  .mortdocker table.table td, .mortdocker table.table th { padding:3px 6px !important; font-size:11px !important; }'
-	+ '  .mortdocker table.table { min-width:560px; }'
-	+ '  .mortdocker h2 { font-size:16px; }'
+	+ '  .dockermort table.table td, .dockermort table.table th { padding:3px 6px !important; font-size:11px !important; }'
+	+ '  .dockermort table.table { min-width:560px; }'
+	+ '  .dockermort h2 { font-size:16px; }'
 	+ '}';
-	+ '.mortdocker .md-dir { padding:5px 10px; cursor:pointer; border-bottom:1px solid rgba(128,128,128,.15); font-family:monospace; font-size:12px; }'
-	+ '.mortdocker .md-dir:hover { background: rgba(128,128,128,.15); }'
-	+ '.mortdocker .md-dir.up { color:#3b6fd6; font-weight:600; }';
+	+ '.dockermort .md-dir { padding:5px 10px; cursor:pointer; border-bottom:1px solid rgba(128,128,128,.15); font-family:monospace; font-size:12px; }'
+	+ '.dockermort .md-dir:hover { background: rgba(128,128,128,.15); }'
+	+ '.dockermort .md-dir.up { color:#3b6fd6; font-weight:600; }';
 
-var callStatus    = rpc.declare({ object: 'mortdocker', method: 'status',         expect: {} });
-var callFix       = rpc.declare({ object: 'mortdocker', method: 'docker0_fix',    expect: {} });
-var callAutoStart = rpc.declare({ object: 'mortdocker', method: 'set_auto_start', params: [ 'enabled' ], expect: {} });
-var callConfigGet = rpc.declare({ object: 'mortdocker', method: 'config_get',     expect: {} });
-var callConfigSet = rpc.declare({ object: 'mortdocker', method: 'config_set',     params: [ 'cfg' ],     expect: {} });
-var callDockerd   = rpc.declare({ object: 'mortdocker', method: 'dockerd_action', params: [ 'action' ],  expect: {} });
-var callNetHealth = rpc.declare({ object: 'mortdocker', method: 'networks_health', expect: {} });
+var callStatus    = rpc.declare({ object: 'dockermort', method: 'status',         expect: {} });
+var callFix       = rpc.declare({ object: 'dockermort', method: 'docker0_fix',    expect: {} });
+var callAutoStart = rpc.declare({ object: 'dockermort', method: 'set_auto_start', params: [ 'enabled' ], expect: {} });
+var callConfigGet = rpc.declare({ object: 'dockermort', method: 'config_get',     expect: {} });
+var callConfigSet = rpc.declare({ object: 'dockermort', method: 'config_set',     params: [ 'cfg' ],     expect: {} });
+var callDockerd   = rpc.declare({ object: 'dockermort', method: 'dockerd_action', params: [ 'action' ],  expect: {} });
+var callNetHealth = rpc.declare({ object: 'dockermort', method: 'networks_health', expect: {} });
 
 function gatewayOfSubnet(subnet) {
 	var m = subnet.match(/^([0-9.]+)\.([0-9]+)\.([0-9]+)\.([0-9]+)\/(\d+)/);
@@ -303,7 +303,7 @@ return view.extend({
 		// fill the form once backend answers
 		this.loadConfig();
 
-		return E('div', { 'class': 'mortdocker cbi-map' }, [ E('style', {}, COMPACT_CSS),
+		return E('div', { 'class': 'dockermort cbi-map' }, [ E('style', {}, COMPACT_CSS),
 			E('h2', {}, 'Docker 配置'),
 
 			globalSection,

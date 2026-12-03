@@ -3,22 +3,22 @@
 'require rpc';
 'require ui';
 
-var COMPACT_CSS = '.mortdocker .md-label { font-weight:600; opacity:.85; width:130px; }'
-	+ '.mortdocker table.table td, .mortdocker table.table th { padding:3px 8px !important; font-size:12px !important; }'
-	+ '.mortdocker .cbi-button { padding:1px 8px !important; font-size:11px !important; line-height:1.6 !important; }'
-	+ '.mortdocker h2 { margin:0.5em 0 0.6em; font-size:18px; }'
-	+ '.mortdocker h3 { margin:0.4em 0 0.4em; font-size:15px; }'
-	+ '.mortdocker .md-back { opacity:.8; text-decoration:none; }'
-	+ '.mortdocker .md-tabs { display:flex; gap:2px; border-bottom:2px solid rgba(128,128,128,.25); margin:2px 0 10px; }'
-	+ '.mortdocker .md-tab { padding:6px 18px; cursor:pointer; border:none; background:transparent; color:inherit; opacity:.6; border-bottom:2px solid transparent; margin-bottom:-2px; font-size:13px; border-radius:6px 6px 0 0; }'
-	+ '.mortdocker .md-tab:hover { opacity:1; background:rgba(128,128,128,.12); }'
-	+ '.mortdocker .md-tab.active { opacity:1; font-weight:700; border-bottom-color:#3b6fd6; }';
+var COMPACT_CSS = '.dockermort .md-label { font-weight:600; opacity:.85; width:130px; }'
+	+ '.dockermort table.table td, .dockermort table.table th { padding:3px 8px !important; font-size:12px !important; }'
+	+ '.dockermort .cbi-button { padding:1px 8px !important; font-size:11px !important; line-height:1.6 !important; }'
+	+ '.dockermort h2 { margin:0.5em 0 0.6em; font-size:18px; }'
+	+ '.dockermort h3 { margin:0.4em 0 0.4em; font-size:15px; }'
+	+ '.dockermort .md-back { opacity:.8; text-decoration:none; }'
+	+ '.dockermort .md-tabs { display:flex; gap:2px; border-bottom:2px solid rgba(128,128,128,.25); margin:2px 0 10px; }'
+	+ '.dockermort .md-tab { padding:6px 18px; cursor:pointer; border:none; background:transparent; color:inherit; opacity:.6; border-bottom:2px solid transparent; margin-bottom:-2px; font-size:13px; border-radius:6px 6px 0 0; }'
+	+ '.dockermort .md-tab:hover { opacity:1; background:rgba(128,128,128,.12); }'
+	+ '.dockermort .md-tab.active { opacity:1; font-weight:700; border-bottom-color:#3b6fd6; }';
 
-var callExport = rpc.declare({ object: 'mortdocker', method: 'export', params: [ 'name' ],           expect: {} });
-var callLogs   = rpc.declare({ object: 'mortdocker', method: 'logs',   params: [ 'name', 'tail' ],   expect: {} });
-var callAction = rpc.declare({ object: 'mortdocker', method: 'action', params: [ 'name', 'action' ], expect: {} });
-var callUpdate = rpc.declare({ object: 'mortdocker', method: 'update', params: [ 'name' ],           expect: {} });
-var callConsole = rpc.declare({ object: 'mortdocker', method: 'console_start', params: [ 'name', 'cmd', 'port', 'uid', 'tls' ], expect: {} });
+var callExport = rpc.declare({ object: 'dockermort', method: 'export', params: [ 'name' ],           expect: {} });
+var callLogs   = rpc.declare({ object: 'dockermort', method: 'logs',   params: [ 'name', 'tail' ],   expect: {} });
+var callAction = rpc.declare({ object: 'dockermort', method: 'action', params: [ 'name', 'action' ], expect: {} });
+var callUpdate = rpc.declare({ object: 'dockermort', method: 'update', params: [ 'name' ],           expect: {} });
+var callConsole = rpc.declare({ object: 'dockermort', method: 'console_start', params: [ 'name', 'cmd', 'port', 'uid', 'tls' ], expect: {} });
 
 function notify(msg, level) {
 	ui.addNotification(null, E('p', {}, msg), level || 'info');
@@ -51,7 +51,7 @@ return view.extend({
 		res = res || {};
 
 		var name = this.name || '?';
-		var backLink = E('a', { 'class': 'md-back', href: L.url('admin/services/mortdocker/containers') }, '← 返回容器列表');
+		var backLink = E('a', { 'class': 'md-back', href: L.url('admin/services/dockermort/containers') }, '← 返回容器列表');
 
 		function actionBtn(label, cls, fn) {
 			return E('button', {
@@ -110,7 +110,7 @@ return view.extend({
 		var inf = null;
 		try { inf = JSON.parse(res.inspect)[0]; } catch (e) {}
 
-		var view = E('div', { 'class': 'mortdocker cbi-map' }, [
+		var view = E('div', { 'class': 'dockermort cbi-map' }, [
 			E('style', {}, COMPACT_CSS),
 			backLink,
 			E('h2', { style: 'margin:0.2em 0 0.1em' }, '容器 — ' + name),
@@ -144,7 +144,15 @@ return view.extend({
 
 		E('div', { id: 'md-tab-console', 'class': 'md-tabpane', style: 'display:none' }, [
 			E('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;align-items:center' }, [
-				E('input', { id: 'md-con-cmd', 'class': 'cbi-input-text', value: '/bin/sh', style: 'width:170px;font-family:monospace', placeholder: '/bin/sh' }),
+				E('span', {}, [
+					E('input', { id: 'md-con-cmd', 'class': 'cbi-input-text', list: 'md-con-cmds', value: '/bin/sh', style: 'width:170px;font-family:monospace', placeholder: '/bin/sh' }),
+					E('datalist', { id: 'md-con-cmds' }, [
+						E('option', { value: '/bin/sh' }),
+						E('option', { value: '/bin/ash' }),
+						E('option', { value: '/bin/bash' }),
+						E('option', { value: '/bin/zsh' })
+					])
+				]),
 				E('input', { id: 'md-con-uid', 'class': 'cbi-input-text', value: '', style: 'width:110px', placeholder: 'uid(可选)' }),
 				E('input', { id: 'md-con-port', 'class': 'cbi-input-text', type: 'number', value: '7682', style: 'width:90px' }),
 				E('button', {

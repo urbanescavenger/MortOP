@@ -1,5 +1,5 @@
 {
-	"admin/services/mortdocker": {
+	"admin/services/dockermort": {
 		"title": "Docker 管理",
 		"order": 45,
 		"action": {
@@ -7,114 +7,114 @@
 		},
 		"depends": {
 			"acl": [
-				"luci-app-mortdocker"
+				"luci-app-dockermort"
 			],
 			"fs": {
 				"/usr/bin/docker": "executable"
 			}
 		}
 	},
-	"admin/services/mortdocker/overview": {
+	"admin/services/dockermort/overview": {
 		"title": "概览",
 		"order": 1,
 		"action": {
 			"type": "view",
-			"path": "mortdocker/overview"
+			"path": "dockermort/overview"
 		},
 		"depends": {
 			"acl": [
-				"luci-app-mortdocker"
+				"luci-app-dockermort"
 			]
 		}
 	},
-	"admin/services/mortdocker/config": {
+	"admin/services/dockermort/config": {
 		"title": "配置",
 		"order": 2,
 		"action": {
 			"type": "view",
-			"path": "mortdocker/config"
+			"path": "dockermort/config"
 		},
 		"depends": {
 			"acl": [
-				"luci-app-mortdocker"
+				"luci-app-dockermort"
 			]
 		}
 	},
-	"admin/services/mortdocker/containers": {
+	"admin/services/dockermort/containers": {
 		"title": "容器",
 		"order": 3,
 		"action": {
 			"type": "view",
-			"path": "mortdocker/containers"
+			"path": "dockermort/containers"
 		},
 		"depends": {
 			"acl": [
-				"luci-app-mortdocker"
+				"luci-app-dockermort"
 			]
 		}
 	},
-	"admin/services/mortdocker/images": {
+	"admin/services/dockermort/images": {
 		"title": "镜像",
 		"order": 4,
 		"action": {
 			"type": "view",
-			"path": "mortdocker/images"
+			"path": "dockermort/images"
 		},
 		"depends": {
 			"acl": [
-				"luci-app-mortdocker"
+				"luci-app-dockermort"
 			]
 		}
 	},
-	"admin/services/mortdocker/networks": {
+	"admin/services/dockermort/networks": {
 		"title": "网络",
 		"order": 5,
 		"action": {
 			"type": "view",
-			"path": "mortdocker/networks"
+			"path": "dockermort/networks"
 		},
 		"depends": {
 			"acl": [
-				"luci-app-mortdocker"
+				"luci-app-dockermort"
 			]
 		}
 	},
-	"admin/services/mortdocker/volumes": {
+	"admin/services/dockermort/volumes": {
 		"title": "卷标",
 		"order": 6,
 		"action": {
 			"type": "view",
-			"path": "mortdocker/volumes"
+			"path": "dockermort/volumes"
 		},
 		"depends": {
 			"acl": [
-				"luci-app-mortdocker"
+				"luci-app-dockermort"
 			]
 		}
 	},
-	"admin/services/mortdocker/events": {
+	"admin/services/dockermort/events": {
 		"title": "事件",
 		"order": 7,
 		"action": {
 			"type": "view",
-			"path": "mortdocker/events"
+			"path": "dockermort/events"
 		},
 		"depends": {
 			"acl": [
-				"luci-app-mortdocker"
+				"luci-app-dockermort"
 			]
 		}
 	},
-	"admin/services/mortdocker/container/*": {
+	"admin/services/dockermort/container/*": {
 		"title": "容器详情",
 		"title_hide": true,
 		"action": {
 			"type": "view",
-			"path": "mortdocker/container"
+			"path": "dockermort/container"
 		},
 		"depends": {
 			"acl": [
-				"luci-app-mortdocker"
+				"luci-app-dockermort"
 			]
 		}
 	}

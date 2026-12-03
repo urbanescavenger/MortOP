@@ -1,4 +1,4 @@
-# luci-app-mortdocker
+# luci-app-dockermort
 
 MortOP 自研的 Docker 管理 LuCI 页面（填补官方 luci-app-dockerman 用得不顺手的问题）。
 
@@ -14,11 +14,11 @@ MortOP 自研的 Docker 管理 LuCI 页面（填补官方 luci-app-dockerman 用
 - **docker 命令行**：网页内执行 `docker …` 单条命令（禁止管道/重定向/链接/子 shell，120s 超时，256KB 输出上限），以 root 执行
 - **镜像管理**：列表（占用状态/大小）、拉取、删除（支持强制）、清理未使用镜像（`image prune`）
 - **新建容器**：粘贴 `docker run …` 一键解析填表（或手填）；端口/挂载/环境变量/cap-add 动态行；支持 --network/--restart/--hostname/--user/--entrypoint/--privileged
-- **配置页**（`mortdocker/config`）：dockerd 运行状态/版本/data_root、开机自启开关（rc.d 软链）、docker0 网桥诊断（UP/地址/veth 数）与一键修复（补 172.17.0.1/16 + `link set up`）
+- **配置页**（`dockermort/config`）：dockerd 运行状态/版本/data_root、开机自启开关（rc.d 软链）、docker0 网桥诊断（UP/地址/veth 数）与一键修复（补 172.17.0.1/16 + `link set up`）
 
 ## 菜单结构
 
-`admin/services/mortdocker`（Docker 管理，firstchild）
+`admin/services/dockermort`（Docker 管理，firstchild）
 - `容器`（index）：容器列表 + 镜像 + docker 命令行
 - `配置`（config）：dockerd 状态 + docker0 修复 + 开机自启
 
@@ -32,11 +32,11 @@ MortOP 自研的 Docker 管理 LuCI 页面（填补官方 luci-app-dockerman 用
 标准 LuCI app 布局（ucode 后端 + JS 视图）：
 
 ```
-root/usr/share/rpcd/ucode/mortdocker.uc     # rpcd 后端（ubus 对象 mortdocker）
-root/usr/share/rpcd/acl.d/luci-app-mortdocker.json
-root/usr/share/luci/menu.d/luci-app-mortdocker.json   # admin/services/mortdocker
-htdocs/luci-static/resources/view/mortdocker/index.js  # 视图(容器+镜像+命令行)
-htdocs/luci-static/resources/view/mortdocker/config.js # 配置页(dockerd 状态 + docker0 修复)
+root/usr/share/rpcd/ucode/dockermort.uc     # rpcd 后端（ubus 对象 dockermort）
+root/usr/share/rpcd/acl.d/luci-app-dockermort.json
+root/usr/share/luci/menu.d/luci-app-dockermort.json   # admin/services/dockermort
+htdocs/luci-static/resources/view/dockermort/index.js  # 视图(容器+镜像+命令行)
+htdocs/luci-static/resources/view/dockermort/config.js # 配置页(dockerd 状态 + docker0 修复)
 ```
 
 ## 安装
@@ -44,12 +44,12 @@ htdocs/luci-static/resources/view/mortdocker/config.js # 配置页(dockerd 状�
 开发调试（不进固件）：
 
 ```sh
-scp root/usr/share/rpcd/ucode/mortdocker.uc root@192.168.31.158:/usr/share/rpcd/ucode/
-scp root/usr/share/rpcd/acl.d/luci-app-mortdocker.json root@192.168.31.158:/usr/share/rpcd/acl.d/
-scp root/usr/share/luci/menu.d/luci-app-mortdocker.json root@192.168.31.158:/usr/share/luci/menu.d/
-mkdir -p /www/luci-static/resources/view/mortdocker
-scp htdocs/luci-static/resources/view/mortdocker/index.js root@192.168.31.158:/www/luci-static/resources/view/mortdocker/
+scp root/usr/share/rpcd/ucode/dockermort.uc root@192.168.31.158:/usr/share/rpcd/ucode/
+scp root/usr/share/rpcd/acl.d/luci-app-dockermort.json root@192.168.31.158:/usr/share/rpcd/acl.d/
+scp root/usr/share/luci/menu.d/luci-app-dockermort.json root@192.168.31.158:/usr/share/luci/menu.d/
+mkdir -p /www/luci-static/resources/view/dockermort
+scp htdocs/luci-static/resources/view/dockermort/index.js root@192.168.31.158:/www/luci-static/resources/view/dockermort/
 ssh root@192.168.31.158 /etc/init.d/rpcd restart
 ```
 
-固件内置：在 `diy-part1.sh` 里仿 `luci-app-catstick` 拷贝本目录到 `package/`，`.config` 加 `CONFIG_PACKAGE_luci-app-mortdocker=y` 后走 CI。
+固件内置：在 `diy-part1.sh` 里仿 `luci-app-catstick` 拷贝本目录到 `package/`，`.config` 加 `CONFIG_PACKAGE_luci-app-dockermort=y` 后走 CI。

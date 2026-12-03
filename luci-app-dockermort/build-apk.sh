@@ -1,12 +1,12 @@
 #!/bin/sh
-# Build luci-app-mortdocker as a local .apk for OpenWrt 25.12 (apk-tools 3).
+# Build luci-app-dockermort as a local .apk for OpenWrt 25.12 (apk-tools 3).
 # Usage: ./build-apk.sh [pkgver[-rN]]   e.g. ./build-apk.sh 0.1.0-r3
 set -eu
 cd "$(dirname "$0")"
 
 PYTHON=$(command -v python3 || command -v python); [ -n "$PYTHON" ] || { echo "need python3 or python" >&2; exit 1; }
 
-PKGNAME=luci-app-mortdocker
+PKGNAME=luci-app-dockermort
 PKGVER="${1:-0.1.0-r1}"
 OUT_DIR="dist"
 STAGE="$(pwd)/build/$PKGNAME"

@@ -5,26 +5,26 @@
 'require poll';
 
 // shared compact table styling (passwall-style density)
-var COMPACT_CSS = '.mortdocker .cbi-section { overflow-x:auto; -webkit-overflow-scrolling:touch; }'
-	+ '.mortdocker table.table { width:100%; min-width:640px; table-layout:auto; }'
-	+ '.mortdocker table.table td, .mortdocker table.table th {'
+var COMPACT_CSS = '.dockermort .cbi-section { overflow-x:auto; -webkit-overflow-scrolling:touch; }'
+	+ '.dockermort table.table { width:100%; min-width:640px; table-layout:auto; }'
+	+ '.dockermort table.table td, .dockermort table.table th {'
 	+ '  padding:3px 8px !important; font-size:12px !important; vertical-align:middle;'
 	+ '  white-space:nowrap;'
 	+ '}'
-	+ '.mortdocker .cbi-button { padding:1px 8px !important; font-size:11px !important; line-height:1.6 !important; }'
-	+ '.mortdocker h2 { margin:0.5em 0 0.6em; font-size:18px; }'
-	+ '.mortdocker h3 { margin:0.2em 0; font-size:15px; }'
+	+ '.dockermort .cbi-button { padding:1px 8px !important; font-size:11px !important; line-height:1.6 !important; }'
+	+ '.dockermort h2 { margin:0.5em 0 0.6em; font-size:18px; }'
+	+ '.dockermort h3 { margin:0.2em 0; font-size:15px; }'
 	+ '@media (max-width: 700px) {'
-	+ '  .mortdocker table.table td, .mortdocker table.table th { padding:3px 6px !important; font-size:11px !important; }'
-	+ '  .mortdocker table.table { min-width:560px; }'
-	+ '  .mortdocker .md-label { width:96px; }'
-	+ '  .mortdocker h2 { font-size:16px; }'
+	+ '  .dockermort table.table td, .dockermort table.table th { padding:3px 6px !important; font-size:11px !important; }'
+	+ '  .dockermort table.table { min-width:560px; }'
+	+ '  .dockermort .md-label { width:96px; }'
+	+ '  .dockermort h2 { font-size:16px; }'
 	+ '}';
 
-var callImages   = rpc.declare({ object: 'mortdocker', method: 'images',       expect: {} });
-var callImgPull  = rpc.declare({ object: 'mortdocker', method: 'image_pull',   params: [ 'ref' ],         expect: {} });
-var callImgRm    = rpc.declare({ object: 'mortdocker', method: 'image_remove', params: [ 'id', 'force' ], expect: {} });
-var callImgPrune = rpc.declare({ object: 'mortdocker', method: 'image_prune',  expect: {} });
+var callImages   = rpc.declare({ object: 'dockermort', method: 'images',       expect: {} });
+var callImgPull  = rpc.declare({ object: 'dockermort', method: 'image_pull',   params: [ 'ref' ],         expect: {} });
+var callImgRm    = rpc.declare({ object: 'dockermort', method: 'image_remove', params: [ 'id', 'force' ], expect: {} });
+var callImgPrune = rpc.declare({ object: 'dockermort', method: 'image_prune',  expect: {} });
 
 function notify(msg, level) {
 	ui.addNotification(null, E('p', {}, msg), level || 'info');
@@ -55,13 +55,13 @@ return view.extend({
 
 	renderRows: function() {
 		var self = this;
-		var tbody = document.getElementById('mortdocker-image-rows');
+		var tbody = document.getElementById('dockermort-image-rows');
 		if (!tbody) return;
 		while (tbody.firstChild) tbody.removeChild(tbody.firstChild);
 
 		var used = 0, unused = 0;
 		this.images.forEach(function(img) { img.in_use ? used++ : unused++; });
-		var summary = document.getElementById('mortdocker-image-summary');
+		var summary = document.getElementById('dockermort-image-summary');
 		if (summary)
 			summary.textContent = this.images.length + ' 个镜像 · ' + used + ' 个使用中 · ' + unused + ' 个未使用';
 
@@ -113,7 +113,7 @@ return view.extend({
 	},
 
 	pullFromBox: function() {
-		var input = document.getElementById('mortdocker-pullref');
+		var input = document.getElementById('dockermort-pullref');
 		var ref = (input.value || '').trim();
 		if (!ref) return;
 		input.value = '';
@@ -149,7 +149,7 @@ return view.extend({
 
 	removeImage: function(img) {
 		var self = this;
-		var forceBox = E('input', { type: 'checkbox', id: 'mortdocker-force' });
+		var forceBox = E('input', { type: 'checkbox', id: 'dockermort-force' });
 		ui.showModal('删除镜像 — ' + img.ref, [
 			E('p', {}, [ '确定删除镜像 ', E('code', {}, img.ref), ' (' + img.size + ')?' ]),
 			img.in_use ? E('p', { style: 'color:#c0504d' }, '该镜像正被容器使用,必须勾选强制删除才会执行。') : E('span'),
@@ -160,7 +160,7 @@ return view.extend({
 					'class': 'btn cbi-button cbi-button-negative',
 					style: 'margin-left:8px',
 					click: function() {
-						var force = document.getElementById('mortdocker-force').checked;
+						var force = document.getElementById('dockermort-force').checked;
 						ui.hideModal();
 						callImgRm(img.ref, force).then(function(res) {
 							res = res || {};
@@ -186,7 +186,7 @@ return view.extend({
 		var self = this;
 
 		var pullInput = E('input', {
-			id: 'mortdocker-pullref',
+			id: 'dockermort-pullref',
 			type: 'text',
 			'class': 'cbi-input-text',
 			placeholder: '拉取镜像,例如: redis:alpine 或 ghcr.io/user/repo:tag',
@@ -197,11 +197,11 @@ return view.extend({
 		this.refreshImages();
 		poll.add(function() { return self.refreshImages(); }, 10);
 
-		return E('div', { 'class': 'mortdocker cbi-map' }, [ E('style', {}, COMPACT_CSS),
+		return E('div', { 'class': 'dockermort cbi-map' }, [ E('style', {}, COMPACT_CSS),
 			E('h2', {}, '镜像'),
 			E('div', { 'class': 'cbi-section' }, [
 				E('div', { style: 'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px' }, [
-					E('span', { id: 'mortdocker-image-summary', style: 'opacity:.8' }, '加载中…'),
+					E('span', { id: 'dockermort-image-summary', style: 'opacity:.8' }, '加载中…'),
 					E('div', {}, [
 						E('button', {
 							'class': 'btn cbi-button cbi-button-negative',
@@ -230,7 +230,7 @@ return view.extend({
 						E('th', { 'class': 'th', style: 'width:12%' }, '创建'),
 						E('th', { 'class': 'th', style: 'width:22%' }, '操作')
 					])),
-					E('tbody', { id: 'mortdocker-image-rows' })
+					E('tbody', { id: 'dockermort-image-rows' })
 				])
 			])
 		]);
