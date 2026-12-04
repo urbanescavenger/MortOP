@@ -219,7 +219,7 @@ function inspect_one(name) {
 	return arr[0];
 }
 
-function recreate_from_inspect(inf, new_name) {
+function recreate_cmd(inf, new_name) {
 	let host = inf.HostConfig || {};
 	let cfg = inf.Config || {};
 	let netmode = host.NetworkMode || 'default';
@@ -285,7 +285,11 @@ function recreate_from_inspect(inf, new_name) {
 			for (let i = 0; i < length(cfg.Cmd); i++)
 				push(args, shquote(cfg.Cmd[i]));
 	}
-	return run('docker ' + joinstr(args, ' '), 120);
+	return 'docker ' + joinstr(args, ' ');
+}
+
+function recreate_from_inspect(inf, new_name) {
+	return run(recreate_cmd(inf, new_name), 120);
 }
 
 function ts_stamp() {
@@ -293,9 +297,64 @@ function ts_stamp() {
 	return trim(r.output);
 }
 
-function update_container(name) {
+// ---- 升级任务（异步） -------------------------------------------------
+// 大镜像 pull 动辄几分钟，远超 rpcd/LuCI 的单次 RPC 超时，因此升级放到后台
+// 脚本里执行（/tmp/dockermort-jobs/<任务>/），RPC 只负责启动和查询状态。
+
+const JOB_ROOT = '/tmp/dockermort-jobs';
+
+function job_dir(id) {
+	if (type(id) != 'string' || !match(id, /^[0-9]{8}-[0-9]{6}-[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/))
+		return null;
+	return JOB_ROOT + '/' + id;
+}
+
+function write_file(p, s) {
+	let f = fs.open(p, 'w');
+	if (!f)
+		return false;
+	f.write(s);
+	f.close();
+	return true;
+}
+
+function read_file(p) {
+	let f = fs.open(p, 'r');
+	if (!f)
+		return '';
+	let s = f.read('all') || '';
+	f.close();
+	return s;
+}
+
+function parse_kv(s) {
+	let out = {};
+	let lines = split(trim('' + s), '\n');
+	for (let i = 0; i < length(lines); i++) {
+		let ln = lines[i];
+		let eq = index(ln, '=');
+		if (eq > 0)
+			out[substr(ln, 0, eq)] = substr(ln, eq + 1);
+	}
+	return out;
+}
+
+// 同一容器的升级任务已在跑就直接复用，避免重复拉取
+function find_running_job(name) {
+	let r = run('for d in ' + JOB_ROOT + '/*-' + name + '; do ' +
+		'[ -f "$d/state" ] && [ "$(cat "$d/state" 2>/dev/null)" = running ] && ' +
+		'p=$(cat "$d/pid" 2>/dev/null) && [ -n "$p" ] && kill -0 "$p" 2>/dev/null && ' +
+		'basename "$d" && break; ' +
+		'done', 10);
+	return trim(r.output);
+}
+
+function update_start(name) {
 	if (!valid_name(name))
 		return { error: 'invalid container name' };
+	let running_job = find_running_job(name);
+	if (running_job != '')
+		return { ok: true, job: running_job, reused: true, role: '' };
 	let inf = inspect_one(name);
 	if (!inf)
 		return { error: 'inspect failed' };
@@ -303,70 +362,205 @@ function update_container(name) {
 	let labels = (inf.Config && inf.Config.Labels) || {};
 	let img = (inf.Config && inf.Config.Image) || '';
 	let repo = strip_tag(img);
-
-	// 升级前先给当前镜像打回滚 tag（compose 和非 compose 都需要：重建后旧镜像会变悬空）
-	let rb_tag = '';
-	let rb_msg = '';
-	if (repo != '' && index(img, 'sha256:') < 0) {
-		rb_tag = repo + ':rollback-' + ts_stamp();
-		let tr = run('docker tag ' + shquote(img) + ' ' + shquote(rb_tag), 30);
-		if (tr.rc != 0)
-			return { ok: false, output: '旧镜像打回滚标签失败:\n' + tr.output };
-		rb_msg = '回滚镜像: ' + rb_tag + '\n';
-	}
+	// 容器实际运行的镜像 ID；pull 后 tag 会指向新镜像，回滚 tag 必须按 ID 打
+	let old_id = inf.Image || '';
 
 	let files = labels['com.docker.compose.project.config_files'] || '';
 	let svc = labels['com.docker.compose.service'] || '';
 	let is_compose = (files != '' && svc != '');
 
+	// 非 compose 需要留底容器名，先检查再拉取，避免白等半天
+	let old_name = name + '_old';
+	if (!is_compose) {
+		let chk = run('docker inspect --format x ' + shquote(old_name) + ' 2>&1', 10);
+		if (chk.rc == 0)
+			return { ok: false, output: '已存在容器 ' + old_name + ',请先处理它再升级。' };
+	}
+
+	let base = '';
 	if (is_compose) {
-		// compose：up -d 会自动替换容器（同项目同服务），无需手动 rename 留底；
-		// 回滚方式: docker tag <rb> <原tag> 后再 compose up -d
 		let fl = [];
 		let fs_list = split(files, ',');
 		for (let i = 0; i < length(fs_list); i++) {
 			let f = trim(fs_list[i]);
 			if (f != '') push(fl, '-f ' + shquote(f));
 		}
-		let base = 'docker compose ' + joinstr(fl, ' ');
-		let r1 = run(base + ' pull ' + shquote(svc), 600);
-		if (r1.rc != 0)
-			return { ok: false, output: rb_msg + '[pull]\n' + r1.output };
-		let r2 = run(base + ' up -d --no-deps ' + shquote(svc), 300);
-		return {
-			ok: r2.rc == 0,
-			role: 'compose',
-			rollback_tag: rb_tag,
-			note: 'compose 项目: 旧容器已被自动替换;回滚请执行: docker tag ' + rb_tag + ' ' + img + ' && ' + base + ' up -d',
-			output: rb_msg + '[pull]\n' + r1.output + '\n[up -d]\n' + r2.output
-		};
+		base = 'docker compose ' + joinstr(fl, ' ');
+	}
+	if (!is_compose && img == '')
+		return { ok: false, output: '无法从容器确定镜像名' };
+
+	let can_tag = (repo != '' && index(img, 'sha256:') < 0 && old_id != '');
+	let rb_tag = can_tag ? (repo + ':rollback-' + ts_stamp()) : '';
+
+	let job = ts_stamp() + '-' + name;
+	let jd = job_dir(job);
+	if (!jd)
+		return { error: '无法生成任务 ID' };
+
+	run('mkdir -p ' + shquote(jd) + ' && ' +
+	    'find ' + shquote(JOB_ROOT) + ' -mindepth 1 -maxdepth 1 -type d -mtime +1 -exec rm -rf {} + 2>/dev/null', 15);
+
+	// 后台脚本：先 pull；失败立即结束（不打 tag、不动容器）；成功后判断是否有新镜像，
+	// 有新镜像才打回滚 tag 并重建。
+	let sc = '#!/bin/sh\n';
+	sc += 'J=' + shquote(jd) + '\n';
+	sc += 'L="$J/log"\n';
+	sc += 'echo $$ > "$J/pid"\n';
+	sc += 'finish() { printf \'%s\\n\' "$1" > "$J/state"; exit "$2"; }\n';
+	sc += 'say() { echo "== $* ==" >> "$L"; printf \'%s\\n\' "$*" > "$J/stage"; }\n';
+	sc += 'say pull\n';
+	sc += (is_compose ? (base + ' pull ' + shquote(svc))
+	                  : ('docker pull ' + shquote(img))) + ' >>"$L" 2>&1 || finish pull_fail 1\n';
+	sc += 'NEW=$(docker image inspect --format \'{{.Id}}\' ' + shquote(img) + ' 2>/dev/null)\n';
+	sc += 'if [ "$NEW" = ' + shquote(old_id) + ' ]; then printf 1 > "$J/uptodate"; finish ok 0; fi\n';
+	if (can_tag) {
+		sc += 'say tag\n';
+		sc += 'docker tag ' + shquote(old_id) + ' ' + shquote(rb_tag) + ' >>"$L" 2>&1 || finish tag_fail 1\n';
+		sc += 'printf \'%s\\n\' ' + shquote(rb_tag) + ' > "$J/rb_tag"\n';
+	}
+	if (is_compose) {
+		sc += 'say up\n';
+		sc += base + ' up -d --no-deps ' + shquote(svc) + ' >>"$L" 2>&1 || finish up_fail 1\n';
+	} else {
+		sc += 'say stop\n';
+		sc += 'docker stop -t 15 ' + shquote(name) + ' >>"$L" 2>&1\n';
+		sc += 'say rename\n';
+		sc += 'docker rename ' + shquote(name) + ' ' + shquote(old_name) + ' >>"$L" 2>&1 || ' +
+		      '{ docker start ' + shquote(name) + ' >>"$L" 2>&1; finish rename_fail 1; }\n';
+		sc += 'say run\n';
+		sc += recreate_cmd(inf, name) + ' >>"$L" 2>&1 || finish run_fail 1\n';
+	}
+	sc += 'finish ok 0\n';
+
+	write_file(jd + '/meta',
+		'role=' + (is_compose ? 'compose' : 'docker') + '\n' +
+		'name=' + name + '\n' +
+		'img=' + img + '\n' +
+		'old_name=' + (is_compose ? '' : old_name) + '\n' +
+		'base=' + base + '\n');
+	write_file(jd + '/state', 'running\n');
+	if (!write_file(jd + '/run.sh', sc))
+		return { ok: false, output: '无法写入升级脚本' };
+
+	// setsid 让任务自成进程组，中断时可以整组杀干净（含 docker compose pull 子进程）
+	let launch = '(if command -v setsid >/dev/null 2>&1; then setsid ' + SHELL + ' ' + shquote(jd + '/run.sh') + ' >' + shquote(jd + '/log') + ' 2>&1 </dev/null & ' +
+		'else nohup ' + SHELL + ' ' + shquote(jd + '/run.sh') + ' >' + shquote(jd + '/log') + ' 2>&1 </dev/null & fi)';
+	let lr = run(launch, 10);
+	if (lr.rc != 0)
+		return { ok: false, output: '无法启动升级任务:\n' + lr.output };
+
+	return {
+		ok: true, job: job, role: is_compose ? 'compose' : 'docker',
+		// 兼容未刷新的旧版前端：至少不要让结果框空白
+		note: '升级任务已在后台执行(' + job + ');刷新页面后可查看实时进度。'
+	};
+}
+
+function update_status(job) {
+	let jd = job_dir(job);
+	if (!jd)
+		return { error: 'invalid job id' };
+	let state = trim(read_file(jd + '/state'));
+	if (state == '')
+		return { error: '任务不存在或已过期' };
+
+	// 进程已不在但状态还是 running（例如重启了 rpcd），标记为中断
+	if (state == 'running') {
+		let pid = int(trim(read_file(jd + '/pid')));
+		if (pid > 0) {
+			let alr = run('kill -0 ' + pid + ' 2>/dev/null', 5);
+			if (alr.rc != 0)
+				state = 'stale_fail';
+		}
 	}
 
-	// 非 compose：先停 -> 重命名留底 -> 拉新 -> 重建
-	let stop_r = run('docker stop -t 15 ' + shquote(name), 40);
-	let old = name + '_old';
-	let chk = run('docker inspect --format x ' + shquote(old) + ' 2>&1', 10);
-	if (chk.rc == 0) {
-		run('docker start ' + shquote(name), 30);
-		return { ok: false, output: rb_msg + '已存在容器 ' + old + ',已取消升级(原容器已重新启动)。请先处理 ' + old + '。' };
+	let meta = parse_kv(read_file(jd + '/meta'));
+	let tag = trim(read_file(jd + '/rb_tag'));
+	let uptodate = trim(read_file(jd + '/uptodate')) == '1';
+	let lr = run('tail -c 6000 ' + shquote(jd + '/log') + ' 2>/dev/null', 10);
+
+	let out = lr.output || '';
+	// 当前阶段由脚本写进 stage 文件；老任务没有该文件时从日志尾部兜底推断
+	let stage = trim(read_file(jd + '/stage'));
+	if (stage == '') {
+		let out_lines = split(out, '\n');
+		for (let i = 0; i < length(out_lines); i++) {
+			let mm = match(trim(out_lines[i]), /^== ([a-z_]+) ==$/);
+			if (mm)
+				stage = mm[1];
+		}
 	}
-	let rn = run('docker rename ' + shquote(name) + ' ' + shquote(old), 15);
-	if (rn.rc != 0) {
-		run('docker start ' + shquote(name), 30);
-		return { ok: false, output: rb_msg + '重命名失败: ' + rn.output };
-	}
-	let r1 = run('docker pull ' + shquote(img), 600);
-	if (r1.rc != 0)
-		return { ok: false, output: rb_msg + '[pull 失败,原容器保持停止状态,名为 ' + old + ']\n' + r1.output };
-	let r2 = recreate_from_inspect(inf, name);
-	return {
-		ok: r2.rc == 0,
-		role: 'docker',
-		old_name: old,
-		rollback_tag: rb_tag,
-		note: r2.rc == 0 ? ('旧容器已保留为 ' + old + '(已停止);确认无误后可手动删除;回滚: docker rm -f ' + name + ' && docker rename ' + old + ' ' + name) : '',
-		output: rb_msg + '[stop/rename] ' + stop_r.output + 'renamed->' + old + '\n[pull]\n' + r1.output + '\n[run]\n' + r2.output
+	if (stage == '' && match(out, /Downloading|Pulling|Waiting|Extracting/))
+		stage = 'pull';
+	let stage_cn = {
+		pull: '拉取镜像', tag: '打回滚 tag', up: '重建容器 (compose up)',
+		stop: '停止旧容器', rename: '重命名留底', run: '重建容器'
 	};
+
+	let res = {
+		ok: (state == 'ok' || state == 'running'),
+		state: (state == 'running' || state == 'ok') ? state : 'fail',
+		stage: (state == 'running') ? stage : state,
+		stage_text: (state == 'running') ? (stage_cn[stage] || stage || '准备中') : '',
+		role: meta.role || '',
+		rollback_tag: tag,
+		output: out
+	};
+
+	if (res.state == 'running') {
+		res.note = '';
+		return res;
+	}
+	if (res.state == 'ok') {
+		if (uptodate)
+			res.note = '镜像已是最新,未做任何改动。';
+		else if (meta.role == 'compose')
+			res.note = (tag != '')
+				? ('compose 项目: 旧容器已被自动替换;回滚请执行: docker tag ' + tag + ' ' + meta.img + ' && ' + meta.base + ' up -d')
+				: 'compose 项目: 旧容器已被自动替换。';
+		else
+			res.note = '旧容器已保留为 ' + meta.old_name + '(已停止);确认无误后可手动删除;回滚: docker rm -f ' + meta.name + ' && docker rename ' + meta.old_name + ' ' + meta.name;
+		return res;
+	}
+
+	let why = {
+		aborted: '升级已被手动中断,容器保持原状。',
+		stale_fail: '升级进程意外退出(例如服务重启),请重新发起升级。',
+		pull_fail: '拉取失败,容器与镜像 tag 均未改动。',
+		tag_fail: '回滚 tag 创建失败,容器未改动。',
+		up_fail: '拉取成功,但 compose up 失败。',
+		rename_fail: '重命名留底失败,原容器已重新启动。',
+		run_fail: '新容器创建失败;旧容器保留为 ' + meta.old_name + '(已停止)。'
+	};
+	res.note = why[state] || ('升级中断于阶段: ' + state);
+	return res;
+}
+
+function update_abort(job) {
+	let jd = job_dir(job);
+	if (!jd)
+		return { error: 'invalid job id' };
+	let state = trim(read_file(jd + '/state'));
+	if (state != 'running')
+		return { ok: false, output: '任务已结束(' + (state || '未知') + '),无需中断。' };
+
+	let pid = int(trim(read_file(jd + '/pid')));
+	if (pid <= 0)
+		return { ok: false, output: '找不到任务进程,无法中断。' };
+	let alr = run('kill -0 ' + pid + ' 2>/dev/null', 5);
+	if (alr.rc != 0) {
+		write_file(jd + '/state', 'stale_fail\n');
+		return { ok: true, output: '任务进程已自行退出。' };
+	}
+
+	// 任务用 setsid 自成进程组：整组 TERM，等 1 秒再 KILL 兜底
+	run('kill -TERM -' + pid + ' 2>/dev/null; kill -TERM ' + pid + ' 2>/dev/null; ' +
+	    'pkill -TERM -P ' + pid + ' 2>/dev/null; sleep 1; ' +
+	    'kill -KILL -' + pid + ' 2>/dev/null; kill -KILL ' + pid + ' 2>/dev/null; ' +
+	    'pkill -KILL -P ' + pid + ' 2>/dev/null', 15);
+	write_file(jd + '/state', 'aborted\n');
+	return { ok: true, output: '已中断升级任务 ' + job };
 }
 
 function container_remove(name) {
@@ -1580,7 +1774,11 @@ return {
 		exec:    { args: { cmd: '' },
 		           call: function(req) { return exec_command(req.args.cmd); } },
 		update:  { args: { name: '' },
-		           call: function(req) { return update_container(req.args.name); } },
+		           call: function(req) { return update_start(req.args.name); } },
+		update_status: { args: { job: '' },
+		           call: function(req) { return update_status(req.args.job); } },
+		update_abort: { args: { job: '' },
+		           call: function(req) { return update_abort(req.args.job); } },
 		export:  { args: { name: '' },
 		           call: function(req) { return export_container(req.args.name); } },
 		images:  { call: function() { return list_images(); } },

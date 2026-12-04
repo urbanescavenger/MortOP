@@ -7,6 +7,8 @@ var callExport    = rpc.declare({ object: 'dockermort', method: 'export',       
 var callLogs      = rpc.declare({ object: 'dockermort', method: 'logs',          params: [ 'name', 'tail' ],      expect: {} });
 var callAction    = rpc.declare({ object: 'dockermort', method: 'action',        params: [ 'name', 'action' ],    expect: {} });
 var callUpdate    = rpc.declare({ object: 'dockermort', method: 'update',        params: [ 'name' ],              expect: {} });
+var callUpdStatus = rpc.declare({ object: 'dockermort', method: 'update_status', params: [ 'job' ],               expect: {} });
+var callUpdAbort  = rpc.declare({ object: 'dockermort', method: 'update_abort',  params: [ 'job' ],               expect: {} });
 var callConsole   = rpc.declare({ object: 'dockermort', method: 'console_start', params: [ 'name', 'cmd', 'port', 'uid', 'tls' ], expect: {} });
 
 function notify(msg, level) {
@@ -177,7 +179,7 @@ return view.extend({
 		]);
 
 		var view = E('div', { 'class': 'dockermort' }, [
-			E('link', { 'rel': 'stylesheet', 'href': L.resource('dockermort/dockermort.css') + '?v=20261204c' }),
+			E('link', { 'rel': 'stylesheet', 'href': L.resource('dockermort/dockermort.css') + '?v=20261204d' }),
 			backLink,
 			header,
 			tabBar,
@@ -200,9 +202,10 @@ return view.extend({
 			});
 		});
 
-		// fill overview
-		this.fillInfo(infoBody, inf, res);
-		this.fillMounts(mountsBody, inf);
+		// fill overview：注意传的是卡片内部的 body，不是卡片本身，
+		// 否则 fillInfo 清空子节点时会把卡片头和 body 内边距一起删掉
+		this.fillInfo(infoBody.querySelector('#dm-info-body'), inf, res);
+		this.fillMounts(mountsBody.querySelector('#dm-mounts'), inf);
 		reloadLogs();
 
 		return view;
@@ -327,9 +330,93 @@ return view.extend({
 	doUpdate: function() {
 		var self = this;
 		var name = this.name;
+
+		function showResult(res) {
+			res = res || {};
+			var text = '';
+			if (res.error) text += '错误: ' + res.error + '\n\n';
+			if (res.output) text += res.output + '\n';
+			if (res.note) text += '\n' + res.note;
+			if (!text) text = '（空响应: ' + JSON.stringify(res) + '）';
+			if (res.ok === false || res.state === 'fail') text = '【升级失败】\n' + text;
+			else if (res.note) notify('升级完成', 'info');
+			ui.showModal('升级结果 — ' + name, [
+				E('pre', {
+					style: 'white-space:pre-wrap;max-height:60vh;overflow:auto;background:#111;color:#d4d4d4;padding:12px;border-radius:4px;font-size:11px'
+				}, [ text || '(无输出)' ]),
+				E('div', { 'class': 'right' }, [
+					E('button', { 'class': 'btn cbi-button cbi-button-action', click: function() { ui.hideModal(); window.location.reload(); } }, '关闭并刷新')
+				])
+			]);
+		}
+
+		// 升级在后台任务里跑，这里轮询状态；大镜像 pull 可能几分钟
+		function watch(job) {
+			var t0 = Date.now();
+			var body = E('pre', {
+				style: 'white-space:pre-wrap;max-height:50vh;overflow:auto;background:#111;color:#d4d4d4;padding:12px;border-radius:4px;font-size:11px'
+			}, '任务已启动，正在拉取镜像…');
+			ui.showModal('升级中 — ' + name, [
+				body,
+				E('p', { style: 'opacity:.65;font-size:11px' }, '任务在后台执行，可以关掉此窗口，升级会继续。拉取阶段中断是安全的，容器不会受影响。'),
+				E('div', { 'class': 'right' }, [
+					E('button', {
+						'class': 'btn cbi-button cbi-button-negative',
+						click: function() {
+							if (!confirm('确定中断升级？已下载的镜像层会保留，容器保持原状。'))
+								return;
+							notify('正在中断…', 'info');
+							callUpdAbort(job).then(function(r) {
+								r = r || {};
+								if (r.ok === false) notify(r.output || r.error || '中断失败', 'warning');
+							}).catch(function(e) { notify(String(e), 'danger'); });
+						}
+					}, '中断升级'),
+					E('button', { 'class': 'btn', style: 'margin-left:8px', click: ui.hideModal }, '后台运行')
+				])
+			]);
+			var timer = setInterval(function() {
+				callUpdStatus(job).then(function(s) {
+					s = s || {};
+					if (typeof s.state !== 'string') {
+						clearInterval(timer);
+						ui.hideModal();
+						notify('升级状态查询失败: ' + JSON.stringify(s), 'danger');
+						return;
+					}
+					if (!s.error && s.state === 'running') {
+						var lines = (s.output || '').replace(/\r/g, '\n').split('\n').filter(function(l) {
+							return l !== '' && l.indexOf('==') !== 0;
+						});
+						// docker 每秒对每层打一行，同一层只留最新一条
+						var uniq = [], seen = {};
+						for (var i = lines.length - 1; i >= 0 && uniq.length < 8; i--) {
+							var key = lines[i].trim().split(/\s+/)[0] || '';
+							if (seen[key]) continue;
+							seen[key] = 1;
+							uniq.unshift(lines[i]);
+						}
+						var secs = Math.floor((Date.now() - t0) / 1000);
+						var el = secs >= 60 ? Math.floor(secs / 60) + 'm' + (secs % 60) + 's' : secs + 's';
+						body.textContent = (s.stage_text ? '▶ ' + s.stage_text + '  ·  已用时 ' + el + '\n\n' : '')
+							+ (uniq.join('\n') || '运行中…');
+						return;
+					}
+					clearInterval(timer);
+					if (!document.body.contains(body)) { /* modal 已关闭 */ }
+					else ui.hideModal();
+					showResult(s);
+				}).catch(function(e) {
+					clearInterval(timer);
+					ui.hideModal();
+					notify(String(e), 'danger');
+				});
+			}, 2000);
+		}
+
 		ui.showModal('升级 — ' + name, [
-			E('p', {}, '将执行：拉取新镜像 → 重建容器。compose 管理的走 compose pull + up -d（自动替换容器）；否则重建后旧容器保留为 ' + name + '_old。'),
-			E('p', { style: 'opacity:.75;font-size:12px' }, '原镜像会先打 rollback-<时间> tag。整个过程中容器会短暂中断。'),
+			E('p', {}, '将先拉取新镜像，成功后才会给原镜像打 rollback-<时间> tag 并重建容器。compose 管理的走 compose pull + up -d（自动替换容器）；否则重建后旧容器保留为 ' + name + '_old。'),
+			E('p', { style: 'opacity:.75;font-size:12px' }, '拉取失败或镜像已是最新时不做任何改动，容器不会中断。任务在后台执行，大镜像可能需要几分钟。 UI-20261204c'),
 			E('div', { 'class': 'right' }, [
 				E('button', { 'class': 'btn', click: ui.hideModal }, '取消'),
 				E('button', {
@@ -337,23 +424,11 @@ return view.extend({
 					style: 'margin-left:8px',
 					click: function() {
 						ui.hideModal();
-						notify('正在升级…', 'info');
+						notify('已提交升级任务…', 'info');
 						callUpdate(self.name).then(function(res) {
 							res = res || {};
-							var text = '';
-							if (res.error) text += '错误: ' + res.error + '\n\n';
-							if (res.output) text += res.output + '\n';
-							if (res.note) text += '\n' + res.note;
-							if (res.ok === false) text = '【升级失败】\n' + text;
-							else if (res.note) notify('升级完成', 'info');
-							ui.showModal('升级结果 — ' + name, [
-								E('pre', {
-									style: 'white-space:pre-wrap;max-height:60vh;overflow:auto;background:#111;color:#d4d4d4;padding:12px;border-radius:4px;font-size:11px'
-								}, [ text || '(无输出)' ]),
-								E('div', { 'class': 'right' }, [
-									E('button', { 'class': 'btn cbi-button cbi-button-action', click: function() { ui.hideModal(); window.location.reload(); } }, '关闭并刷新')
-								])
-							]);
+							if (res.job) { watch(res.job); return; }
+							showResult(res);
 						}).catch(function(e) { notify(String(e), 'danger'); });
 					}
 				}, '确认升级')

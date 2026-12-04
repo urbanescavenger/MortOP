@@ -43,10 +43,16 @@ return view.extend({
 	images: [],
 	selected: {},
 
+	// 每一行是一个 tag（悬空镜像才用 id）：同一镜像的多个 tag 共用 id，
+	// 用 id 做 key 会把整组 tag 一起选中/一起删除。
+	rowKey: function(img) {
+		return (img.ref && img.ref.indexOf('<none>') !== 0) ? img.ref : img.id;
+	},
+
 	selIds: function() {
 		var out = [];
 		var alive = {};
-		this.images.forEach(function(img) { alive[img.id] = img; });
+		this.images.forEach(function(img) { alive[this.rowKey(img)] = img; }, this);
 		for (var k in this.selected) if (this.selected[k] && alive[k]) out.push(k);
 		return out;
 	},
@@ -57,7 +63,7 @@ return view.extend({
 			if (res && res.images) {
 				self.images = res.images;
 				var alive = {};
-				self.images.forEach(function(i) { alive[i.id] = 1; });
+				self.images.forEach(function(i) { alive[self.rowKey(i)] = 1; });
 				Object.keys(self.selected).forEach(function(k) { if (!alive[k]) delete self.selected[k]; });
 				self.renderRows();
 				self.updateBatchBar();
@@ -81,7 +87,7 @@ return view.extend({
 
 		var headBox = document.getElementById('dm-image-select-all');
 		if (headBox) {
-			var all = this.images.length > 0 && this.images.every(function(i) { return self.selected[i.id]; });
+			var all = this.images.length > 0 && this.images.every(function(i) { return self.selected[self.rowKey(i)]; });
 			headBox.checked = all;
 		}
 
@@ -92,12 +98,13 @@ return view.extend({
 				E('td', {}, [
 					E('input', {
 						'class': 'dm-chk', type: 'checkbox',
-						checked: self.selected[img.id] ? 'checked' : null,
+						checked: self.selected[self.rowKey(img)] ? 'checked' : null,
 						change: function(ev) {
-							if (ev.target.checked) self.selected[img.id] = true; else delete self.selected[img.id];
+							var key = self.rowKey(img);
+							if (ev.target.checked) self.selected[key] = true; else delete self.selected[key];
 							self.updateBatchBar();
 							var hb = document.getElementById('dm-image-select-all');
-							if (hb) hb.checked = self.images.every(function(i) { return self.selected[i.id]; });
+							if (hb) hb.checked = self.images.every(function(i) { return self.selected[self.rowKey(i)]; });
 						}
 					})
 				]),
@@ -156,7 +163,8 @@ return view.extend({
 	toggleSelectAll: function(checked) {
 		var self = this;
 		this.images.forEach(function(img) {
-			if (checked) self.selected[img.id] = true; else delete self.selected[img.id];
+			var key = self.rowKey(img);
+			if (checked) self.selected[key] = true; else delete self.selected[key];
 		});
 		this.renderRows();
 		this.updateBatchBar();
@@ -255,7 +263,9 @@ return view.extend({
 				E('button', { 'class': 'btn cbi-button cbi-button-negative', style: 'margin-left:8px', click: function() {
 					var force = document.getElementById('dm-img-force').checked;
 					ui.hideModal();
-					callImgRm(img.id, force).then(function(res) {
+					// 有 tag 的行只删这个 tag（docker rmi repo:tag 只会 Untagged，
+					// 不会碰正在运行的容器）；悬空镜像才按 id 删。
+					callImgRm(self.rowKey(img), force).then(function(res) {
 						res = res || {};
 						if (res.ok) {
 							notify('已删除 ' + img.ref, 'info');
@@ -271,11 +281,11 @@ return view.extend({
 
 	batchDelete: function(force) {
 		var self = this;
-		var ids = this.selIds();
-		if (!ids.length) return;
-		var byId = {};
-		this.images.forEach(function(im) { byId[im.id] = im; });
-		var names = ids.map(function(id) { return byId[id] ? byId[id].ref : id; });
+		var keys = this.selIds();
+		if (!keys.length) return;
+		var byKey = {};
+		this.images.forEach(function(im) { byKey[self.rowKey(im)] = im; });
+		var names = keys.map(function(k) { return byKey[k] ? byKey[k].ref : k; });
 		ui.showModal(force ? '强制删除镜像' : '删除镜像', [
 			E('p', {}, (force ? '将强制删除' : '将删除') + '以下 ' + names.length + ' 个镜像：'),
 			E('pre', { style: 'max-height:30vh;overflow:auto;background:var(--dm-soft,#f5f6f8);border-radius:6px;padding:8px;font-size:11px' }, names.join('\n')),
@@ -285,12 +295,12 @@ return view.extend({
 					ui.hideModal();
 					var ok = 0, fail = [];
 					var chain = Promise.resolve();
-					ids.forEach(function(id) {
+					keys.forEach(function(key) {
 						chain = chain.then(function() {
-							return callImgRm(id, force).then(function(res) {
+							return callImgRm(key, force).then(function(res) {
 								res = res || {};
-								if (res.ok) ok++; else fail.push((byId[id] ? byId[id].ref : id) + ': ' + (res.output || res.error || ''));
-							}).catch(function(e) { fail.push(id + ': ' + e); });
+								if (res.ok) ok++; else fail.push((byKey[key] ? byKey[key].ref : key) + ': ' + (res.output || res.error || ''));
+							}).catch(function(e) { fail.push(key + ': ' + e); });
 						});
 					});
 					chain.then(function() {
@@ -459,7 +469,7 @@ return view.extend({
 		this.refreshImages();
 
 		return E('div', { 'class': 'dockermort' }, [
-			E('link', { 'rel': 'stylesheet', 'href': L.resource('dockermort/dockermort.css') + '?v=20261204c' }),
+			E('link', { 'rel': 'stylesheet', 'href': L.resource('dockermort/dockermort.css') + '?v=20261204d' }),
 			E('h2', { style: 'margin:0.4em 0 0.5em;font-size:18px' }, '镜像'),
 			E('div', { 'class': 'dm-panel' }, [
 				E('div', { 'class': 'dm-panel-h' }, [

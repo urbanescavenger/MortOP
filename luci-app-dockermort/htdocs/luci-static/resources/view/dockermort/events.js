@@ -110,7 +110,7 @@ return view.extend({
 		};
 
 		var view = E('div', { 'class': 'dockermort dm-events' }, [
-			E('link', { 'rel': 'stylesheet', 'href': L.resource('dockermort/dockermort.css') + '?v=20261204c' }),
+			E('link', { 'rel': 'stylesheet', 'href': L.resource('dockermort/dockermort.css') + '?v=20261204d' }),
 			E('style', {},
 				'.dm-events .dm-ev-chip{display:inline-block;font-size:10px;font-weight:600;border-radius:5px;padding:1px 7px;border:1px solid transparent}'
 				+ '.dm-ev-container{background:var(--dm-ok-bg);color:var(--dm-ok);border-color:var(--dm-ok-line)}'

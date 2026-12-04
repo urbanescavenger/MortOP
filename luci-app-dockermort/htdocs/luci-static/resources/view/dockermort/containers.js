@@ -9,6 +9,19 @@ var callAction   = rpc.declare({ object: 'dockermort', method: 'action',       p
 var callLogs     = rpc.declare({ object: 'dockermort', method: 'logs',         params: [ 'name', 'tail' ],   expect: {} });
 var callExec     = rpc.declare({ object: 'dockermort', method: 'exec',         params: [ 'cmd' ],            expect: {} });
 var callUpdate   = rpc.declare({ object: 'dockermort', method: 'update',       params: [ 'name' ],           expect: {} });
+var callUpdStatus = rpc.declare({ object: 'dockermort', method: 'update_status', params: [ 'job' ],          expect: {} });
+
+// 升级是后台任务，轮询到结束为止（2s 一次）
+function waitJob(job, cb) {
+	function tick() {
+		callUpdStatus(job).then(function(s) {
+			s = s || {};
+			if (!s.error && s.state === 'running') { setTimeout(tick, 2000); return; }
+			cb(s);
+		}).catch(function(e) { cb({ ok: false, state: 'fail', output: String(e) }); });
+	}
+	tick();
+}
 var callExport   = rpc.declare({ object: 'dockermort', method: 'export',       params: [ 'name' ],           expect: {} });
 var callNetworks = rpc.declare({ object: 'dockermort', method: 'networks',     expect: {} });
 var callCreate   = rpc.declare({ object: 'dockermort', method: 'create',       params: [ 'spec' ],           expect: {} });
@@ -415,7 +428,7 @@ return view.extend({
 			ui.showModal('升级容器', [
 				E('p', {}, '对选中的 ' + names.length + ' 个容器逐个执行升级（compose: pull + up -d；非 compose：重建）:'),
 				E('pre', { style: 'background:var(--dm-soft,#f5f6f8);border:1px solid rgba(128,128,128,.25);border-radius:6px;padding:8px;font-size:11px' }, names.join('\n')),
-				E('p', { style: 'font-size:11px;opacity:.8' }, '旧镜像会先打 rollback-<时间> tag；非 compose 容器会保留为 name_old 供回滚。compose 项目由 compose 自动替换容器。'),
+				E('p', { style: 'font-size:11px;opacity:.8' }, '先拉取新镜像，成功后才打 rollback-<时间> tag 并重建；拉取失败则不做任何改动。非 compose 容器会保留为 name_old 供回滚，compose 项目由 compose 自动替换容器。'),
 				E('div', { 'class': 'right' }, [
 					E('button', { 'class': 'btn', click: ui.hideModal }, '取消'),
 					E('button', {
@@ -464,9 +477,17 @@ return view.extend({
 			var p = (kind === 'remove') ? callAction(name, 'remove') : callUpdate(name);
 			p.then(function(res) {
 				res = res || {};
-				var ok = kind === 'remove' ? (res.ok === true) : (res.ok === true);
-				results.push({ name: name, ok: ok, msg: res.error || (ok ? (res.rollback_tag ? '回滚 tag: ' + res.rollback_tag : '') : (res.output || res.note)) });
-				i++; step();
+				function done(r) {
+					var ok = (r.ok === true);
+					results.push({ name: name, ok: ok, msg: r.error || (ok ? (r.rollback_tag ? '回滚 tag: ' + r.rollback_tag : '') : (r.output || r.note)) });
+					i++; step();
+				}
+				if (kind !== 'remove' && res.job) {
+					progress.textContent = '(' + (i + 1) + '/' + names.length + ') ' + label + ' ' + name + ' … 后台执行中';
+					waitJob(res.job, done);
+					return;
+				}
+				done(res);
 			}).catch(function(e) {
 				results.push({ name: name, ok: false, msg: String(e) });
 				i++; step();
@@ -794,7 +815,7 @@ return view.extend({
 		});
 
 		return E('div', { 'class': 'dockermort' }, [
-			E('link', { 'rel': 'stylesheet', 'href': L.resource('dockermort/dockermort.css') + '?v=20261204c' }),
+			E('link', { 'rel': 'stylesheet', 'href': L.resource('dockermort/dockermort.css') + '?v=20261204d' }),
 			E('h2', { style: 'margin:0.4em 0 0.5em;font-size:18px' }, '容器'),
 			E('div', { 'class': 'dm-panel' }, [
 				E('div', { 'class': 'dm-panel-h' }, [

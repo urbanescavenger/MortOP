@@ -273,7 +273,7 @@ return view.extend({
 		this.refresh();
 
 		return E('div', { 'class': 'dockermort' }, [
-			E('link', { 'rel': 'stylesheet', 'href': L.resource('dockermort/dockermort.css') + '?v=20261204c' }),
+			E('link', { 'rel': 'stylesheet', 'href': L.resource('dockermort/dockermort.css') + '?v=20261204d' }),
 			E('h2', { style: 'margin:0.4em 0 0.5em;font-size:18px' }, '网络'),
 
 			E('div', { 'class': 'dm-callout', id: 'dm-docker0-banner', style: 'display:none' }),

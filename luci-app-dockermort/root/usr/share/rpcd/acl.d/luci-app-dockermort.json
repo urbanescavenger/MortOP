@@ -14,7 +14,8 @@
 					"volumes",
 					"events",
 					"config_get",
-					"image_tars"
+					"image_tars",
+					"update_status"
 				],
 				"file": [
 					"list",
@@ -28,6 +29,7 @@
 					"action",
 					"exec",
 					"update",
+					"update_abort",
 					"create",
 					"image_pull",
 					"image_remove",
