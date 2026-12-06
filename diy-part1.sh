@@ -82,6 +82,23 @@ if [ -f package/luci-app-ramfree/root/usr/share/luci/menu.d/luci-app-ramfree.jso
         package/luci-app-ramfree/root/usr/share/luci/menu.d/luci-app-ramfree.json
 fi
 
+# luci-theme-maofan (猫点饭): theme + dashboard + collector, Apache-2.0.
+# Pinned to tag v1.1.0. All four packages include $(TOPDIR)/rules.mk (not
+# luci.mk), so they only need to sit under package/; copy the whole packages/
+# tree as package/maofan/. The tag check makes a moved/retagged v1.1.0 fail the
+# build instead of silently shipping different code.
+MAOFAN_REV=fdb4a231da7fc8f1bf989ec2ff5b2da5ed925ec1
+rm -rf /tmp/maofan-src package/maofan
+git clone --depth 1 --branch v1.1.0 \
+    https://github.com/huladabang/luci-theme-maofan.git /tmp/maofan-src
+if [ "$(git -C /tmp/maofan-src rev-parse HEAD)" != "$MAOFAN_REV" ]; then
+    echo "ERROR: luci-theme-maofan v1.1.0 moved (got $(git -C /tmp/maofan-src rev-parse HEAD))" >&2
+    exit 1
+fi
+mkdir -p package/maofan
+cp -a /tmp/maofan-src/packages/. package/maofan/
+rm -rf /tmp/maofan-src
+
 # luci-app-passwall-speedtest: 旁挂 passwall 的 Cloudflare IP 测速(经各 passwall
 # 节点本地 SOCKS 测 HTTP HEAD 延迟,把最优 IP 回写 passwall 节点 / hosts / MosDNS)。
 # 仓里 Makefile include 的是 feeds/luci/luci.mk,必须放在 package/ 下让 make
