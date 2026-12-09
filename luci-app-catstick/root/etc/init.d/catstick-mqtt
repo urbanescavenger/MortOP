@@ -1,0 +1,88 @@
+#!/bin/sh /etc/rc.common
+
+# MQTT bridge for the 8311 cat stick. Polls the stick and publishes its key
+# metrics to an MQTT broker (optionally with Home Assistant discovery).
+
+START=97
+USE_PROCD=1
+
+# The snapshot includes the broker password; keep it root-only.
+umask 077
+
+PROG=/usr/bin/ucode
+SCRIPT=/usr/lib/catstick/mqtt.uc
+SNAPSHOT=/tmp/catstick-mqtt.settings
+
+service_triggers() {
+	procd_add_reload_trigger "catstick"
+}
+
+mqtt_snapshot() {
+	local enabled host port tls insecure cafile username password client_id
+	local topic interval retain ha_discovery ha_prefix device_name
+
+	config_load catstick
+
+	config_get_bool enabled mqtt enabled 0
+	config_get host mqtt host ""
+	config_get port mqtt port "1883"
+	config_get_bool tls mqtt tls 0
+	config_get_bool insecure mqtt insecure 0
+	config_get cafile mqtt cafile ""
+	config_get username mqtt username ""
+	config_get password mqtt password ""
+	config_get client_id mqtt client_id "catstick"
+	config_get topic mqtt topic "catstick"
+	config_get interval mqtt interval "30"
+	config_get_bool retain mqtt retain 1
+	config_get_bool ha_discovery mqtt ha_discovery 0
+	config_get ha_prefix mqtt ha_prefix "homeassistant"
+	config_get device_name mqtt device_name "猫棒"
+
+	printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s' \
+		"$enabled" "$host" "$port" "$tls" "$insecure" "$cafile" \
+		"$username" "$password" "$client_id" "$topic" "$interval" \
+		"$retain" "$ha_discovery" "$ha_prefix" "$device_name"
+}
+
+start_service() {
+	local enabled host
+
+	mqtt_snapshot > "$SNAPSHOT"
+
+	config_load catstick
+	config_get_bool enabled mqtt enabled 0
+	config_get host mqtt host ""
+
+	[ "$enabled" = "1" ] || return 0
+
+	if [ -z "$host" ]; then
+		logger -t catstick-mqtt "MQTT 已启用，但未设置服务器地址，未启动"
+		return 0
+	fi
+
+	[ -x "$PROG" ] || return 0
+	[ -r "$SCRIPT" ] || return 0
+
+	procd_open_instance
+	procd_set_param command "$PROG" "$SCRIPT"
+	procd_set_param env CATSTICK_CACHE_TAG=-mqtt
+	procd_set_param respawn 3600 5 5
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}
+
+reload_service() {
+	local new old
+
+	new="$(mqtt_snapshot)"
+	old="$(cat "$SNAPSHOT" 2>/dev/null)"
+
+	# Console/stick settings also live in the same UCI file; only restart the
+	# bridge when its own options changed.
+	[ "$new" = "$old" ] && return 0
+
+	stop
+	start
+}

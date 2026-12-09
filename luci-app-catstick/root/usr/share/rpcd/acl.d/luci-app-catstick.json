@@ -4,7 +4,7 @@
 		"read": {
 			"ubus": {
 				"catstick": [
-					"status", "test"
+					"status", "test", "mqtt_test"
 				]
 			},
 			"uci": [ "catstick" ]

@@ -4,6 +4,10 @@
 
 [ -f /etc/config/catstick ] || exit 0
 
+# Image builds may carry the init scripts without their executable bit
+# (depending on the host checkout); rcS only runs executable scripts.
+chmod 755 /etc/init.d/catstick-web /etc/init.d/catstick-mqtt 2>/dev/null
+
 set_default() {
 	uci -q get "catstick.global.$1" >/dev/null && return 0
 	uci -q set "catstick.global.$1=$2"
@@ -17,6 +21,30 @@ set_default stick_timeout  '8'
 set_default web_enabled    '0'
 set_default web_port       '17545'
 set_default web_bind       '0.0.0.0'
+
+# Older configs predate the MQTT bridge; create its section with defaults.
+uci -q get catstick.mqtt >/dev/null || uci -q set catstick.mqtt=mqtt
+
+set_mqtt_default() {
+	uci -q get "catstick.mqtt.$1" >/dev/null && return 0
+	uci -q set "catstick.mqtt.$1=$2"
+}
+
+set_mqtt_default enabled      '0'
+set_mqtt_default host         ''
+set_mqtt_default port         '1883'
+set_mqtt_default tls          '0'
+set_mqtt_default insecure     '0'
+set_mqtt_default cafile       ''
+set_mqtt_default username     ''
+set_mqtt_default password     ''
+set_mqtt_default client_id    'catstick'
+set_mqtt_default topic        'catstick'
+set_mqtt_default interval     '30'
+set_mqtt_default retain       '1'
+set_mqtt_default ha_discovery '0'
+set_mqtt_default ha_prefix    'homeassistant'
+set_mqtt_default device_name  '猫棒'
 
 uci -q commit catstick
 exit 0

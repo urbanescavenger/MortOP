@@ -12,3 +12,24 @@ config global 'global'
 	option web_enabled '0'
 	option web_port '17545'
 	option web_bind '0.0.0.0'
+
+config mqtt 'mqtt'
+	# 把猫棒的实时关键数据（PON 状态/光功率/温度/电压/FEC/告警）转发到 MQTT。
+	option enabled '0'
+	option host ''
+	option port '1883'
+	option tls '0'
+	# TLS 且没有配置 cafile 时，通常需要跳过证书校验（自签证书场景）。
+	option insecure '0'
+	option cafile ''
+	option username ''
+	option password ''
+	option client_id 'catstick'
+	# 发布到 <topic>/state（JSON）；可用性发布到 <topic>/availability。
+	option topic 'catstick'
+	option interval '30'
+	option retain '1'
+	# 可选：向 Home Assistant 的 MQTT 自动发现发布实体配置。
+	option ha_discovery '0'
+	option ha_prefix 'homeassistant'
+	option device_name '猫棒'

@@ -119,8 +119,23 @@ function web_enabled() {
 	return cur.get(CONFIG, 'global', 'web_enabled') == '1';
 }
 
+function mqtt_config() {
+	let cur = uci.cursor();
+	cur.load(CONFIG);
+
+	return {
+		enabled: cur.get(CONFIG, 'mqtt', 'enabled') == '1',
+		host: cur.get(CONFIG, 'mqtt', 'host') || ''
+	};
+}
+
+function mqtt_running() {
+	return system("pgrep -f 'catstick/mqtt.uc' >/dev/null 2>&1") == 0;
+}
+
 function status() {
 	let cfg = stick_config();
+	let mqtt = mqtt_config();
 	return {
 		console_running: console_running(),
 		web_enabled: web_enabled(),
@@ -128,8 +143,25 @@ function status() {
 			host: cfg.host,
 			port: cfg.port,
 			configured: cfg.password != ''
+		},
+		mqtt: {
+			enabled: mqtt.enabled,
+			host: mqtt.host,
+			running: mqtt_running()
 		}
 	};
+}
+
+// Publish a one-off test message so the settings page can validate the
+// broker address and credentials without waiting for the poll cycle.
+function mqtt_test() {
+	try {
+		let mqtt = require('catstick_mqtt');
+		return mqtt.test(mqtt.cfg());
+	}
+	catch (e) {
+		return { ok: false, error: '' + e, topic: '' };
+	}
 }
 
 return {
@@ -142,6 +174,11 @@ return {
 		test: {
 			call: function() {
 				return stick_probe();
+			}
+		},
+		mqtt_test: {
+			call: function() {
+				return mqtt_test();
 			}
 		}
 	}
