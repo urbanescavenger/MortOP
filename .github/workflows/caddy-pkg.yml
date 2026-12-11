@@ -20,6 +20,8 @@ env:
 jobs:
   build:
     runs-on: ubuntu-22.04
+    permissions:
+      contents: write   # rolling release for in-app upgrades
 
     steps:
       - name: Checkout
@@ -54,6 +56,12 @@ jobs:
         run: |
           mkdir -p dist
           find sdk/bin -name 'luci-app-caddy*.apk' -exec cp -v {} dist/ \;
+          # Fixed-name alias + version + checksum for the in-app upgrader.
+          SRC="$(ls dist/luci-app-caddy-*.apk | head -1)"
+          cp -f "$SRC" dist/luci-app-caddy-latest.apk
+          VERSION="$(sed -n 's/^PKG_VERSION:=//p' luci-app-caddy/Makefile | head -1)"
+          printf '%s\n' "$VERSION" > dist/VERSION
+          ( cd dist && sha256sum luci-app-caddy-latest.apk > SHA256SUMS )
           ls -lh dist/
 
       - name: Upload luci-app-caddy package
@@ -62,3 +70,17 @@ jobs:
           name: luci-app-caddy-apk
           path: dist/
           retention-days: 30
+
+      - name: Publish rolling release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view caddy-latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create caddy-latest --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "luci-app-caddy latest" \
+              --notes "Rolling build of luci-app-caddy from the openwrt-official branch." \
+              --prerelease
+          gh release upload caddy-latest \
+            dist/luci-app-caddy-latest.apk dist/VERSION dist/SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --clobber

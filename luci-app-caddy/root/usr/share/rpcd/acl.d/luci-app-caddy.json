@@ -6,7 +6,10 @@
 				"caddy": [
 					"status",
 					"get_config",
-					"logs"
+					"logs",
+					"caddy_check",
+					"luci_check",
+					"job_status"
 				]
 			}
 		},
@@ -16,7 +19,8 @@
 					"validate",
 					"save_config",
 					"action",
-					"set_autostart"
+					"set_autostart",
+					"job_start"
 				]
 			}
 		}

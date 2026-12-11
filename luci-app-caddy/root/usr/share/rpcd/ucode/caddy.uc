@@ -19,12 +19,14 @@ const STAGE    = '/tmp/caddy-staged.Caddyfile';
 const BAK      = CONF + '.bak.';
 const MAX_CONF = 1048576;   // 1 MiB
 const MAX_OUT  = 65536;
+const JOBS     = '/tmp/caddy-jobs';
+const REL_BASE = 'https://github.com/urbanescavenger/MortOP/releases/download/caddy-latest';
 
 function shquote(s) {
 	return "'" + replace('' + s, "'", "'\\''") + "'";
 }
 
-function run(cmdline, timeout) {
+function run(cmdline, timeout, maxout) {
 	timeout = timeout || 30;
 	let argv = 'timeout -s KILL ' + int(timeout) + ' /bin/sh -c ' + shquote(cmdline + ' 2>&1');
 	let p = null;
@@ -33,8 +35,9 @@ function run(cmdline, timeout) {
 		return { rc: -1, output: 'failed to spawn shell' };
 	let out = p.read('all') || '';
 	let rc = p.close();
-	if (length(out) > MAX_OUT)
-		out = substr(out, 0, MAX_OUT) + '\n...[truncated]';
+	let cap = int(maxout) || MAX_OUT;
+	if (length(out) > cap)
+		out = substr(out, 0, cap) + '\n...[truncated]';
 	return { rc: rc, output: out };
 }
 
@@ -270,6 +273,220 @@ function set_autostart(enabled) {
 	return { ok: r.rc == 0 && now == want, changed: now != cur, enabled: now, output: r.output };
 }
 
+// ---- 升级：检查 --------------------------------------------------------
+
+function arch_name() {
+	let a = trim(run('uname -m', 5).output);
+	if (a == 'x86_64') return 'amd64';
+	if (a == 'aarch64') return 'arm64';
+	if (match(a, /^armv7/)) return 'armv7';
+	if (match(a, /^armv6/)) return 'armv6';
+	if (a == 'i686' || a == 'i386') return '386';
+	if (a == 'riscv64') return 'riscv64';
+	return a || 'amd64';
+}
+
+function caddy_version() {
+	let r = run(PROG + ' version', 10);
+	if (r.rc != 0) return '';
+	let f = split(trim(r.output), ' ');
+	return (length(f) > 0) ? f[0] : '';
+}
+
+// Same portal + module pins as diy-part2.sh. Editable from the UI.
+function caddy_default_url() {
+	return 'https://caddyserver.com/api/download?os=linux&arch=' + arch_name()
+		+ '&p=github.com/mholt/caddy-l4@v0.1.2&p=github.com/mholt/caddy-webdav';
+}
+
+function curl_json(url, timeout) {
+	let t = int(timeout) || 12;
+	let r = run('curl -fsSL -m ' + t + ' ' + shquote(url), t + 5, 1048576);
+	if (r.rc != 0) return null;
+	try { return json(trim(r.output)); } catch (e) { return null; }
+}
+
+function caddy_check() {
+	let cur = caddy_version();
+	let latest = '';
+
+	// github.com/.../releases/latest 302-redirects to .../tag/vX.Y.Z.
+	// The JSON API payload is ~260 KB and would be truncated by run().
+	let r = run('curl -s -m 12 -o /dev/null -w "%{redirect_url}" https://github.com/caddyserver/caddy/releases/latest', 17);
+	let m = match(trim(r.output || ''), /\/releases\/tag\/(v[^\/\s]+)$/);
+	if (m) latest = m[1];
+
+	if (latest == '') {
+		let j = curl_json('https://api.github.com/repos/caddyserver/caddy/releases/latest', 12);
+		if (j && j.tag_name) latest = '' + j.tag_name;
+	}
+
+	return {
+		current: cur,
+		latest: latest,
+		arch: arch_name(),
+		url: caddy_default_url(),
+		update_available: (cur != '' && latest != '' && cur != latest)
+	};
+}
+
+function apk_version() {
+	let r = run('apk list -I luci-app-caddy 2>/dev/null', 10);
+	let m = match(r.output || '', /luci-app-caddy-([0-9][A-Za-z0-9.\-]*)/);
+	return m ? m[1] : '';
+}
+
+function luci_check() {
+	let cur = apk_version();
+	let latest = '';
+	let r = run('curl -fsSL -m 12 ' + shquote(REL_BASE + '/VERSION'), 17);
+	if (r.rc == 0) latest = trim(r.output);
+	if (latest == '') {
+		// fallback: version recorded in the branch's Makefile
+		let m2 = run('curl -fsSL -m 12 ' + shquote('https://raw.githubusercontent.com/urbanescavenger/MortOP/openwrt-official/luci-app-caddy/Makefile'), 17);
+		let mm = match(m2.output || '', /PKG_VERSION:=([0-9][0-9A-Za-z.\-]*)/);
+		if (mm) latest = mm[1];
+	}
+	let avail = (cur != '' && latest != '' && index(cur, latest) != 0);
+	return {
+		current: cur,
+		latest: latest,
+		update_available: avail,
+		url: REL_BASE + '/luci-app-caddy-latest.apk',
+		sums_url: REL_BASE + '/SHA256SUMS'
+	};
+}
+
+// ---- 升级：后台任务 ----------------------------------------------------
+
+function job_paths(kind) {
+	if (kind != 'caddy' && kind != 'luci') return null;
+	let dir = JOBS + '/' + kind;
+	return { dir: dir, state: dir + '/state', stage: dir + '/stage', log: dir + '/log', pid: dir + '/pid', run: dir + '/run.sh' };
+}
+
+function job_status(kind) {
+	let p = job_paths(kind);
+	if (!p) return { error: 'invalid job kind' };
+	let state = trim(read_file(p.state));
+	if (state == '') return { state: 'idle', running: false, stage: '', log: '' };
+	let pid = int(trim(read_file(p.pid)));
+	if (state == 'running') {
+		if (pid > 0) {
+			if (run('kill -0 ' + pid + ' 2>/dev/null', 5).rc != 0)
+				state = 'fail:stale';
+		} else {
+			// Script has not written its pid yet; only treat it as stale
+			// if the state file is old (the launch itself failed).
+			let mt = 0;
+			try { mt = fs.stat(p.state).mtime; } catch (e) { mt = 0; }
+			if (mt > 0 && time() - mt > 120)
+				state = 'fail:stale';
+		}
+	}
+	let logr = run('tail -c 8000 ' + shquote(p.log) + ' 2>/dev/null', 10);
+	return {
+		state: state,
+		running: (state == 'running'),
+		stage: trim(read_file(p.stage)),
+		log: logr.output || ''
+	};
+}
+
+function caddy_job_script(p, url) {
+	let s = '#!/bin/sh\n';
+	s += 'J=' + shquote(p.dir) + '\n';
+	s += 'echo $$ > "$J/pid"\n';
+	s += 'say() { echo "== $* ==" >> "$J/log"; printf "%s\\n" "$1" > "$J/stage"; }\n';
+	s += 'fail() { printf "fail:%s\\n" "$1" > "$J/state"; exit 1; }\n';
+	s += 'say download\n';
+	s += 'curl -fL --connect-timeout 15 --max-time 600 -o /tmp/caddy.new ' + shquote(url) + ' >> "$J/log" 2>&1 || fail download\n';
+	s += '[ -s /tmp/caddy.new ] || fail download\n';
+	s += 'M=$(head -c4 /tmp/caddy.new | od -An -tx1 | tr -d " \\n")\n';
+	s += '[ "$M" = "7f454c46" ] || fail not_elf\n';
+	s += 'chmod 755 /tmp/caddy.new\n';
+	s += 'say verify\n';
+	s += '/tmp/caddy.new version >> "$J/log" 2>&1 || fail bad_binary\n';
+	s += '/tmp/caddy.new list-modules > /tmp/caddy.mods 2>&1 || fail list_modules\n';
+	s += 'grep -qx layer4 /tmp/caddy.mods || fail no_layer4\n';
+	s += 'grep -qx http.handlers.webdav /tmp/caddy.mods || fail no_webdav\n';
+	s += 'say backup\n';
+	s += 'cp -f ' + shquote(PROG) + ' /usr/bin/caddy.bak >> "$J/log" 2>&1 || fail backup\n';
+	s += 'say install\n';
+	s += 'cp -f /tmp/caddy.new /usr/bin/caddy.new >> "$J/log" 2>&1 || fail install\n';
+	s += 'chmod 755 /usr/bin/caddy.new\n';
+	s += 'mv -f /usr/bin/caddy.new ' + shquote(PROG) + ' || fail install\n';
+	s += 'say restart\n';
+	s += '/etc/init.d/caddy restart >> "$J/log" 2>&1\n';
+	s += 'sleep 3\n';
+	s += 'if ! pidof caddy >/dev/null; then\n';
+	s += '  say rollback\n';
+	s += '  cp -f /usr/bin/caddy.bak ' + shquote(PROG) + '\n';
+	s += '  /etc/init.d/caddy restart >> "$J/log" 2>&1\n';
+	s += '  fail restart\n';
+	s += 'fi\n';
+	s += 'rm -f /tmp/caddy.new /tmp/caddy.mods\n';
+	s += 'printf "ok\\n" > "$J/state"\n';
+	return s;
+}
+
+function luci_job_script(p, url) {
+	let s = '#!/bin/sh\n';
+	s += 'J=' + shquote(p.dir) + '\n';
+	s += 'echo $$ > "$J/pid"\n';
+	s += 'say() { echo "== $* ==" >> "$J/log"; printf "%s\\n" "$1" > "$J/stage"; }\n';
+	s += 'fail() { printf "fail:%s\\n" "$1" > "$J/state"; exit 1; }\n';
+	s += 'say download\n';
+	s += 'curl -fsSL --connect-timeout 15 --max-time 300 -o /tmp/luci-app-caddy-latest.apk ' + shquote(url) + ' >> "$J/log" 2>&1 || fail download\n';
+	s += '[ -s /tmp/luci-app-caddy-latest.apk ] || fail download\n';
+	s += 'M=$(head -c3 /tmp/luci-app-caddy-latest.apk)\n';
+	s += 'if [ "$M" != "ADB" ]; then\n';
+	s += '  H=$(head -c2 /tmp/luci-app-caddy-latest.apk | od -An -tx1 | tr -d " \\n")\n';
+	s += '  [ "$H" = "1f8b" ] || fail not_apk\n';
+	s += 'fi\n';
+	s += 'say verify\n';
+	s += 'if curl -fsSL -m 20 -o /tmp/caddy-sums ' + shquote(REL_BASE + '/SHA256SUMS') + ' >> "$J/log" 2>&1; then\n';
+	s += '  ( cd /tmp && sha256sum -c /tmp/caddy-sums >> "$J/log" 2>&1 ) || fail sha256\n';
+	s += 'else\n';
+	s += '  echo "SHA256SUMS unavailable, skip verify" >> "$J/log"\n';
+	s += 'fi\n';
+	s += 'say install\n';
+	s += 'apk add --allow-untrusted --force-reinstall /tmp/luci-app-caddy-latest.apk >> "$J/log" 2>&1 || fail install\n';
+	s += 'rm -f /tmp/luci-app-caddy-latest.apk /tmp/caddy-sums\n';
+	s += 'say rpcd\n';
+	s += 'printf "ok\\n" > "$J/state"\n';
+	s += '/etc/init.d/rpcd reload >> "$J/log" 2>&1\n';
+	return s;
+}
+
+function job_start(kind, url) {
+	let p = job_paths(kind);
+	if (!p) return { error: 'invalid job kind' };
+	let st = job_status(kind);
+	if (st.running) return { ok: true, reused: true, state: 'running' };
+
+	url = trim('' + (url || ''));
+	if (!match(url, /^https?:\/\/[!-~]+$/))
+		return { error: '下载地址必须是 http(s) URL' };
+
+	run('rm -rf ' + shquote(p.dir) + ' && mkdir -p ' + shquote(p.dir), 10);
+	// Mark running before launch so the UI never observes a false "idle"
+	// between job_start() returning and the script writing its pid.
+	write_file(p.state, 'running\n');
+	write_file(p.stage, 'start\n');
+	let sc = (kind == 'caddy') ? caddy_job_script(p, url) : luci_job_script(p, url);
+	if (!write_file(p.run, sc))
+		return { error: '无法写入任务脚本' };
+	run('chmod 755 ' + shquote(p.run), 5);
+	let launch = '(if command -v setsid >/dev/null 2>&1; then setsid /bin/sh ' + shquote(p.run)
+		+ ' </dev/null >/dev/null 2>&1 & else nohup /bin/sh ' + shquote(p.run)
+		+ ' </dev/null >/dev/null 2>&1 & fi)';
+	let lr = run(launch, 10);
+	if (lr.rc != 0)
+		return { error: '无法启动任务: ' + lr.output };
+	return { ok: true, state: 'running' };
+}
+
 return {
 	caddy: {
 		status: {
@@ -299,6 +516,20 @@ return {
 		set_autostart: {
 			args: { enabled: false },
 			call: function(req) { return set_autostart(req.args.enabled); }
+		},
+		caddy_check: {
+			call: function() { return caddy_check(); }
+		},
+		luci_check: {
+			call: function() { return luci_check(); }
+		},
+		job_status: {
+			args: { kind: '' },
+			call: function(req) { return job_status(req.args.kind); }
+		},
+		job_start: {
+			args: { kind: '', url: '' },
+			call: function(req) { return job_start(req.args.kind, req.args.url); }
 		}
 	}
 };
