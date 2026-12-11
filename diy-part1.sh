@@ -128,3 +128,15 @@ else
     echo "ERROR: luci-app-dockermort not found in $MORT_ROOT" >&2
     exit 1
 fi
+
+# luci-app-caddy: Caddy 管理页(概览/配置/内核升级) —— 源码在本仓库 luci-app-caddy/。
+# 依赖 +curl/+coreutils-timeout/+rpcd-mod-ucode 由 defconfig 自动拉;caddy 二进制本身
+# 由 diy-part2.sh 从官方门户下载到 files/usr/bin/caddy,不在这里编译。
+if [ -d "$MORT_ROOT/luci-app-caddy" ]; then
+    rm -rf package/luci-app-caddy
+    cp -a "$MORT_ROOT/luci-app-caddy" package/luci-app-caddy
+    echo "luci-app-caddy: copied from $MORT_ROOT"
+else
+    echo "ERROR: luci-app-caddy not found in $MORT_ROOT" >&2
+    exit 1
+fi
