@@ -55,6 +55,7 @@ return view.extend({
 		var running = !!st.Running;
 		var startedAt = fmtTime(st.StartedAt);
 		var composeProject = ((inf && inf.Config && inf.Config.Labels) || {})['com.docker.compose.project'] || '';
+		this.composeProject = composeProject;
 
 		// ---- header actions
 		var actionRow = E('div', { 'class': 'dm-btn-row', style: 'display:flex;gap:8px;flex-wrap:wrap' }, [
@@ -62,7 +63,8 @@ return view.extend({
 			E('button', { 'class': 'dm-btn', click: function() { self.doAction('start'); }, style: running ? 'display:none' : '' }, '启动'),
 			E('button', { 'class': 'dm-btn', click: function() { self.doAction('restart'); } }, '重启'),
 			E('button', { 'class': 'dm-btn dm-btn-pri', click: function() { self.doUpdate(); } }, '升级'),
-			E('button', { 'class': 'dm-btn', click: function() { self.doExport(); } }, '导出')
+			E('button', { 'class': 'dm-btn', click: function() { self.doExport(); } }, '导出'),
+			E('button', { 'class': 'dm-btn dm-btn-danger', click: function() { self.doRemove(); } }, '删除')
 		]);
 
 		var statePill = E('span', { 'class': 'dm-pill ' + (running ? 'dm-pill-ok' : 'dm-pill-off') }, [ E('i'), running ? '运行中' : (st.Status || '已停止') ]);
@@ -416,7 +418,7 @@ return view.extend({
 
 		ui.showModal('升级 — ' + name, [
 			E('p', {}, '将先拉取新镜像，成功后才会给原镜像打 rollback-<时间> tag 并重建容器。compose 管理的走 compose pull + up -d（自动替换容器）；否则重建后旧容器保留为 ' + name + '_old。'),
-			E('p', { style: 'opacity:.75;font-size:12px' }, '拉取失败或镜像已是最新时不做任何改动，容器不会中断。任务在后台执行，大镜像可能需要几分钟。 UI-20261204c'),
+			E('p', { style: 'opacity:.75;font-size:12px' }, '拉取失败或镜像已是最新时不做任何改动，容器不会中断。任务在后台执行，大镜像可能需要几分钟。 UI-20261211a'),
 			E('div', { 'class': 'right' }, [
 				E('button', { 'class': 'btn', click: ui.hideModal }, '取消'),
 				E('button', {
@@ -434,6 +436,42 @@ return view.extend({
 				}, '确认升级')
 			])
 		]);
+	},
+
+	doRemove: function() {
+		var self = this;
+		var name = this.name;
+		var body = [
+			E('p', {}, '将对该容器执行 docker rm -f（运行中会先强制停止），容器及其可写层、网络配置会被立即删除，不可恢复。绑定的宿主机目录/卷数据不受影响。')
+		];
+		if (this.composeProject)
+			body.push(E('p', { style: 'color:#b45309' }, '该容器由 compose 项目「' + this.composeProject + '」管理：这里只删除容器本身，不会删除 compose 文件；下次对该项目执行 up 会重新创建它。'));
+		if (/_old$/.test(name))
+			body.push(E('p', { style: 'opacity:.8;font-size:12px' }, '这是升级留下的 _old 旧容器，其对应的 rollback-* 回滚镜像 tag（若有）也会一并删除。'));
+		body.push(E('div', { 'class': 'right' }, [
+			E('button', { 'class': 'btn', click: ui.hideModal }, '取消'),
+			E('button', {
+				'class': 'btn cbi-button cbi-button-negative',
+				style: 'margin-left:8px',
+				click: function() {
+					ui.hideModal();
+					notify('正在删除 ' + name + '…', 'info');
+					callAction(name, 'remove').then(function(res) {
+						res = res || {};
+						if (res.ok === false || res.rc !== 0) {
+							notify('删除失败: ' + (res.output || res.error || '未知错误'), 'danger');
+							return;
+						}
+						var extra = (res.removed_tags && res.removed_tags.length)
+							? '（清理回滚 tag: ' + res.removed_tags.map(function(t) { return t.tag; }).join(', ') + '）'
+							: '';
+						notify('已删除容器 ' + name + extra, 'info');
+						window.location.href = L.url('admin/services/dockermort/containers');
+					}).catch(function(e) { notify('删除失败: ' + e, 'danger'); });
+				}
+			}, '确认删除')
+		]));
+		ui.showModal('删除容器 — ' + name, body);
 	},
 
 	doExport: function() {
