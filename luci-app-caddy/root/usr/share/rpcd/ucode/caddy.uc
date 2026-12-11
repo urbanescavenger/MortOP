@@ -402,8 +402,8 @@ function caddy_job_script(p, url) {
 	s += 'say download\n';
 	s += 'curl -fL --connect-timeout 15 --max-time 600 -o /tmp/caddy.new ' + shquote(url) + ' >> "$J/log" 2>&1 || fail download\n';
 	s += '[ -s /tmp/caddy.new ] || fail download\n';
-	s += 'M=$(head -c4 /tmp/caddy.new | od -An -tx1 | tr -d " \\n")\n';
-	s += '[ "$M" = "7f454c46" ] || fail not_elf\n';
+	// No `od`/`hexdump` on this busybox build; chmod + running `version`
+	// is the real ELF check (exec fails on anything that is not a binary).
 	s += 'chmod 755 /tmp/caddy.new\n';
 	s += 'say verify\n';
 	s += '/tmp/caddy.new version >> "$J/log" 2>&1 || fail bad_binary\n';
@@ -439,11 +439,7 @@ function luci_job_script(p, url) {
 	s += 'say download\n';
 	s += 'curl -fsSL --connect-timeout 15 --max-time 300 -o /tmp/luci-app-caddy-latest.apk ' + shquote(url) + ' >> "$J/log" 2>&1 || fail download\n';
 	s += '[ -s /tmp/luci-app-caddy-latest.apk ] || fail download\n';
-	s += 'M=$(head -c3 /tmp/luci-app-caddy-latest.apk)\n';
-	s += 'if [ "$M" != "ADB" ]; then\n';
-	s += '  H=$(head -c2 /tmp/luci-app-caddy-latest.apk | od -An -tx1 | tr -d " \\n")\n';
-	s += '  [ "$H" = "1f8b" ] || fail not_apk\n';
-	s += 'fi\n';
+	// Package validity is decided by `apk add` itself; no od/hexdump here.
 	s += 'say verify\n';
 	s += 'if curl -fsSL -m 20 -o /tmp/caddy-sums ' + shquote(REL_BASE + '/SHA256SUMS') + ' >> "$J/log" 2>&1; then\n';
 	s += '  ( cd /tmp && sha256sum -c /tmp/caddy-sums >> "$J/log" 2>&1 ) || fail sha256\n';

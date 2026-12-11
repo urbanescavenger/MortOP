@@ -7,3 +7,5 @@
 /files/usr/bin/caddy
 # 本地运维辅助脚本（含路由器凭据，不入 git）
 /tools/
+# 本地临时产物（下载的 apk、校验脚本等）
+/tmp/
