@@ -765,6 +765,14 @@ return view.extend({
 
 	render: function() {
 		var self = this;
+		// 容器详情页删除成功后跳转到这里，提示经 sessionStorage 带过来
+		try {
+			var flash = sessionStorage.getItem('dm-flash');
+			if (flash) {
+				sessionStorage.removeItem('dm-flash');
+				notify(flash, 'info');
+			}
+		} catch (e) {}
 		var cmdInput = E('input', {
 			type: 'text',
 			'class': 'dm-inp',

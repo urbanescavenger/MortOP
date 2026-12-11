@@ -465,7 +465,9 @@ return view.extend({
 						var extra = (res.removed_tags && res.removed_tags.length)
 							? '（清理回滚 tag: ' + res.removed_tags.map(function(t) { return t.tag; }).join(', ') + '）'
 							: '';
-						notify('已删除容器 ' + name + extra, 'info');
+						// 页面随即跳回列表，通知会随页面卸载消失，
+						// 用 sessionStorage 把提示带到列表页再显示
+						try { sessionStorage.setItem('dm-flash', '已删除容器 ' + name + extra); } catch (e) {}
 						window.location.href = L.url('admin/services/dockermort/containers');
 					}).catch(function(e) { notify('删除失败: ' + e, 'danger'); });
 				}
