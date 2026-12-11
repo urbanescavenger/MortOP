@@ -97,6 +97,9 @@ function infoRow(label, value) {
 
 return view.extend({
 
+	// 自研页面没有 CBI 表单，隐藏 LuCI 通用的「保存/应用/重置」底栏
+	addFooter: function() { return E([]); },
+
 	runDockerdAction: function(action) {
 		var label = action === 'restart' ? '重启' : '停止';
 		var warn = action === 'restart'

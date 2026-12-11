@@ -15,7 +15,10 @@
 					"events",
 					"config_get",
 					"image_tars",
-					"update_status"
+					"update_status",
+					"sys_info",
+					"luci_check",
+					"upgrade_status"
 				],
 				"file": [
 					"list",
@@ -47,7 +50,8 @@
 					"volume_remove",
 					"dockerd_action",
 					"config_set",
-					"console_start"
+					"console_start",
+					"upgrade_start"
 				]
 			}
 		}

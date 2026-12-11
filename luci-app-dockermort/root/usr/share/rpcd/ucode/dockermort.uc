@@ -1772,6 +1772,147 @@ function dockerd_action(action) {
 	return { ok: r.rc == 0, output: r.output, rc: r.rc };
 }
 
+// ---- 内核页：系统信息 + LuCI 应用在线升级 ------------------------------
+// 与 luci-app-caddy 一致：升级包从本仓库的滚动 Release 拉取，
+// VERSION / SHA256SUMS / <pkg>-latest.apk 由 CI 随包发布。
+
+const REL_BASE = 'https://github.com/urbanescavenger/MortOP/releases/download/dockermort-latest';
+const UPGRADE_DIR = '/tmp/dockermort-upgrade';
+const RELEASE_MARK = '/etc/luci-app-dockermort.release';
+
+function sys_info() {
+	let k = run('uname -r', 5);
+	let a = run('uname -m', 5);
+	let d = run('cat /etc/openwrt_release 2>/dev/null', 5);
+	let desc = '';
+	let m = match(d.output || '', /DISTRIB_DESCRIPTION='([^']*)'/);
+	if (m) desc = m[1];
+	let dv = run("docker version --format '{{.Server.Version}}' 2>/dev/null", 15);
+	return {
+		kernel: trim(k.output),
+		arch: trim(a.output),
+		dist: desc,
+		docker: trim(dv.output)
+	};
+}
+
+function dockermort_apk_version() {
+	let r = run('apk list -I luci-app-dockermort 2>/dev/null', 10);
+	let m = match(r.output || '', /luci-app-dockermort-([0-9][A-Za-z0-9.\-]*)/);
+	return m ? m[1] : '';
+}
+
+// 上次成功升级时记下的 Release 版本(含 +sha 后缀)，比 apk 版本更能反映是否最新
+function installed_release() {
+	let f = fs.open(RELEASE_MARK, 'r');
+	if (!f) return '';
+	let s = f.read('all') || '';
+	f.close();
+	return trim(s);
+}
+
+function luci_check() {
+	let apk_v = dockermort_apk_version();
+	let cur = installed_release() || apk_v;
+	let latest = '';
+	let r = run('curl -fsSL -m 12 ' + shquote(REL_BASE + '/VERSION'), 17);
+	if (r.rc == 0) latest = trim(r.output);
+	if (latest == '') {
+		// fallback: 分支 Makefile 里的版本号
+		let m2 = run('curl -fsSL -m 12 ' + shquote('https://raw.githubusercontent.com/urbanescavenger/MortOP/openwrt-official/luci-app-dockermort/Makefile'), 17);
+		let mm = match(m2.output || '', /PKG_VERSION:=([0-9][0-9A-Za-z.\-]*)/);
+		if (mm) latest = mm[1];
+	}
+	return {
+		current: cur,
+		apk_version: apk_v,
+		latest: latest,
+		update_available: (latest != '' && cur != latest),
+		url: REL_BASE + '/luci-app-dockermort-latest.apk',
+		sums_url: REL_BASE + '/SHA256SUMS'
+	};
+}
+
+function upgrade_paths() {
+	let dir = UPGRADE_DIR;
+	return { dir: dir, state: dir + '/state', stage: dir + '/stage', log: dir + '/log',
+	         pid: dir + '/pid', run: dir + '/run.sh' };
+}
+
+function upgrade_status() {
+	let p = upgrade_paths();
+	let state = trim(read_file(p.state));
+	if (state == '')
+		return { state: 'idle', running: false, stage: '', log: '' };
+	let pid = int(trim(read_file(p.pid)));
+	if (state == 'running') {
+		if (pid > 0) {
+			if (run('kill -0 ' + pid + ' 2>/dev/null', 5).rc != 0)
+				state = 'fail:stale';
+		} else {
+			let mt = 0;
+			try { mt = fs.stat(p.state).mtime; } catch (e) { mt = 0; }
+			if (mt > 0 && time() - mt > 120)
+				state = 'fail:stale';
+		}
+	}
+	let lr = run('tail -c 8000 ' + shquote(p.log) + ' 2>/dev/null', 10);
+	return { state: state, running: (state == 'running'), stage: trim(read_file(p.stage)), log: lr.output || '' };
+}
+
+function upgrade_start(url) {
+	let p = upgrade_paths();
+	let st = upgrade_status();
+	if (st.running)
+		return { ok: true, reused: true, state: 'running' };
+
+	url = trim('' + (url || ''));
+	if (!match(url, /^https?:\/\/[!-~]+$/))
+		return { error: '下载地址必须是 http(s) URL' };
+
+	run('rm -rf ' + shquote(p.dir) + ' && mkdir -p ' + shquote(p.dir), 10);
+	// 先写 running，避免 job_start 返回与脚本写 pid 之间 UI 看到 idle
+	write_file(p.state, 'running\n');
+	write_file(p.stage, 'start\n');
+
+	let s = '#!/bin/sh\n';
+	s += 'J=' + shquote(p.dir) + '\n';
+	s += 'echo $$ > "$J/pid"\n';
+	s += 'say() { echo "== $* ==" >> "$J/log"; printf "%s\\n" "$1" > "$J/stage"; }\n';
+	s += 'fail() { printf "fail:%s\\n" "$1" > "$J/state"; exit 1; }\n';
+	s += 'say download\n';
+	s += 'curl -fsSL --connect-timeout 15 --max-time 300 -o /tmp/luci-app-dockermort-latest.apk ' + shquote(url) + ' >> "$J/log" 2>&1 || fail download\n';
+	s += '[ -s /tmp/luci-app-dockermort-latest.apk ] || fail download\n';
+	s += 'curl -fsSL --connect-timeout 15 --max-time 60 -o /tmp/dockermort-version ' + shquote(REL_BASE + '/VERSION') + ' >> "$J/log" 2>&1 || true\n';
+	s += 'say verify\n';
+	s += 'if curl -fsSL -m 20 -o /tmp/dockermort-sums ' + shquote(REL_BASE + '/SHA256SUMS') + ' >> "$J/log" 2>&1; then\n';
+	s += '  ( cd /tmp && sha256sum -c /tmp/dockermort-sums >> "$J/log" 2>&1 ) || fail sha256\n';
+	s += 'else\n';
+	s += '  echo "SHA256SUMS unavailable, skip verify" >> "$J/log"\n';
+	s += 'fi\n';
+	s += 'say install\n';
+	s += 'apk add --allow-untrusted --force-reinstall /tmp/luci-app-dockermort-latest.apk >> "$J/log" 2>&1 || fail install\n';
+	s += 'if [ -s /tmp/dockermort-version ]; then cp -f /tmp/dockermort-version ' + shquote(RELEASE_MARK) + '; fi\n';
+	s += 'rm -f /tmp/luci-app-dockermort-latest.apk /tmp/dockermort-sums /tmp/dockermort-version\n';
+	s += 'say rpcd\n';
+	s += 'printf "ok\\n" > "$J/state"\n';
+	s += '/etc/init.d/rpcd reload >> "$J/log" 2>&1\n';
+
+	if (!write_file(p.run, s))
+		return { error: '无法写入升级脚本' };
+	run('chmod 755 ' + shquote(p.run), 5);
+
+	let launch = '(if command -v setsid >/dev/null 2>&1; then setsid /bin/sh ' + shquote(p.run)
+		+ ' </dev/null >/dev/null 2>&1 & else nohup /bin/sh ' + shquote(p.run)
+		+ ' </dev/null >/dev/null 2>&1 & fi)';
+	let lr = run(launch, 10);
+	if (lr.rc != 0) {
+		write_file(p.state, 'fail:launch\n');
+		return { ok: false, error: '无法启动升级任务: ' + lr.output };
+	}
+	return { ok: true, state: 'running' };
+}
+
 return {
 	dockermort: {
 		list:    { call: function() { return list_containers(); } },
@@ -1831,6 +1972,11 @@ return {
 		config_set: { args: { cfg: {} },
 		           call: function(req) { return dockerd_config_set(req.args.cfg); } },
 		console_start: { args: { name: '', cmd: '', port: 0, uid: '', tls: false },
-		           call: function(req) { return console_start(req.args.name, req.args.cmd, req.args.port, req.args.uid, req.args.tls); } }
+		           call: function(req) { return console_start(req.args.name, req.args.cmd, req.args.port, req.args.uid, req.args.tls); } },
+		sys_info: { call: function() { return sys_info(); } },
+		luci_check: { call: function() { return luci_check(); } },
+		upgrade_status: { call: function() { return upgrade_status(); } },
+		upgrade_start: { args: { url: '' },
+		           call: function(req) { return upgrade_start(req.args.url); } }
 	}
 };

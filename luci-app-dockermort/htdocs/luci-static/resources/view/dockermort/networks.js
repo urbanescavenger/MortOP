@@ -55,6 +55,10 @@ function neighborSubnet(used, baseBits) {
 }
 
 return view.extend({
+
+	// 自研页面没有 CBI 表单，隐藏 LuCI 通用的「保存/应用/重置」底栏
+	addFooter: function() { return E([]); },
+
 	nets: [],
 
 	refresh: function() {

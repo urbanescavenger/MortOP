@@ -20,6 +20,8 @@ env:
 jobs:
   build:
     runs-on: ubuntu-22.04
+    permissions:
+      contents: write   # rolling release for in-app upgrades
 
     steps:
       - name: Checkout
@@ -55,6 +57,13 @@ jobs:
         run: |
           mkdir -p dist
           find sdk/bin -name 'luci-app-dockermort*.apk' -exec cp -v {} dist/ \;
+          # Fixed-name alias + version + checksum for the in-app upgrader.
+          SRC="$(ls dist/luci-app-dockermort-*.apk | head -1)"
+          cp -f "$SRC" dist/luci-app-dockermort-latest.apk
+          VER="$(sed -n 's/^PKG_VERSION:=//p' luci-app-dockermort/Makefile | head -1)"
+          REL="$(sed -n 's/^PKG_RELEASE:=//p' luci-app-dockermort/Makefile | head -1)"
+          printf '%s-r%s+%s\n' "$VER" "${REL:-1}" "$(echo "$GITHUB_SHA" | cut -c1-7)" > dist/VERSION
+          ( cd dist && sha256sum luci-app-dockermort-latest.apk > SHA256SUMS )
           ls -lh dist/
 
       - name: Upload luci-app-dockermort package
@@ -63,3 +72,17 @@ jobs:
           name: luci-app-dockermort-apk
           path: dist/
           retention-days: 30
+
+      - name: Publish rolling release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view dockermort-latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create dockermort-latest --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "luci-app-dockermort latest" \
+              --notes "Rolling build of luci-app-dockermort from the openwrt-official branch." \
+              --prerelease
+          gh release upload dockermort-latest \
+            dist/luci-app-dockermort-latest.apk dist/VERSION dist/SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --clobber

@@ -105,6 +105,19 @@
 			]
 		}
 	},
+	"admin/services/dockermort/kernel": {
+		"title": "内核",
+		"order": 8,
+		"action": {
+			"type": "view",
+			"path": "dockermort/kernel"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-dockermort"
+			]
+		}
+	},
 	"admin/services/dockermort/container/*": {
 		"title": "容器详情",
 		"title_hide": true,
