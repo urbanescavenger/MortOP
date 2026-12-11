@@ -279,7 +279,9 @@ return {
 			call: function() { return get_config(); }
 		},
 		logs: {
-			args: { tail: '' },
+			// rpcd validates argument types against these defaults; the UI
+			// sends a JSON number, so the default must be numeric.
+			args: { tail: 200 },
 			call: function(req) { return { ok: true, output: logs(req.args.tail) }; }
 		},
 		validate: {

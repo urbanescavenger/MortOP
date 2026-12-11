@@ -44,6 +44,14 @@ function dot(ok) {
 	});
 }
 
+function logsText(out) {
+	if (out && out.trim() !== '')
+		return out;
+	return 'syslog 中没有 caddy 日志。\n'
+		+ '可能原因：日志已轮转、服务刚启动，或 Caddyfile 里把日志写到了文件'
+		+ '（例如 output file /path/access.log），可在配置里查看具体路径。';
+}
+
 function preBox(text, maxh) {
 	return E('pre', {
 		style: 'white-space:pre-wrap;word-break:break-all;background:#111;color:#d4d4d4;padding:10px;'
@@ -211,7 +219,7 @@ return view.extend({
 		]);
 
 		/* ---------------- 日志 ---------------- */
-		var logPre = preBox(logres.output || '(暂无日志)', 280);
+		var logPre = preBox(logsText(logres.output), 280);
 		var logPanel = E('div', {
 			'class': 'cbi-section',
 			style: 'padding:14px;border:1px solid var(--border-color,#e5e7eb);border-radius:8px;'
@@ -224,7 +232,7 @@ return view.extend({
 					'class': 'btn cbi-button',
 					click: function() {
 						callLogs(300).then(function(r) {
-							logPre.textContent = (r && r.output) || '(暂无日志)';
+							logPre.textContent = logsText(r && r.output);
 						}).catch(function(e) { notify(String(e), 'danger'); });
 					}
 				}, '刷新日志')
