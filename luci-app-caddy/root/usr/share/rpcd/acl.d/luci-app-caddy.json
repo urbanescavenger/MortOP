@@ -1,0 +1,24 @@
+{
+	"luci-app-caddy": {
+		"description": "Grant access to the Caddy management backend",
+		"read": {
+			"ubus": {
+				"caddy": [
+					"status",
+					"get_config",
+					"logs"
+				]
+			}
+		},
+		"write": {
+			"ubus": {
+				"caddy": [
+					"validate",
+					"save_config",
+					"action",
+					"set_autostart"
+				]
+			}
+		}
+	}
+}

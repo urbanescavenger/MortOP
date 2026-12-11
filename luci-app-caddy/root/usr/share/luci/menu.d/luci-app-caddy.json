@@ -1,0 +1,25 @@
+{
+	"admin/services/caddy": {
+		"title": "Caddy",
+		"order": 46,
+		"action": {
+			"type": "firstchild"
+		},
+		"depends": {
+			"acl": [ "luci-app-caddy" ],
+			"fs": { "/usr/bin/caddy": "executable" }
+		}
+	},
+
+	"admin/services/caddy/overview": {
+		"title": "配置",
+		"order": 1,
+		"action": {
+			"type": "view",
+			"path": "caddy/overview"
+		},
+		"depends": {
+			"acl": [ "luci-app-caddy" ]
+		}
+	}
+}
