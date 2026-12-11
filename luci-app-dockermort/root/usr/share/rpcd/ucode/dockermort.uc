@@ -178,6 +178,43 @@ function list_containers() {
 	return { containers: out };
 }
 
+// ucode 不会提升函数声明：被调用的函数必须在调用点之前定义，
+// 否则运行到该分支会报 "access to undeclared variable"（删除按钮曾因此失效）。
+function container_remove(name) {
+	if (!valid_name(name))
+		return { error: 'invalid container name' };
+
+	// 若删的是 _old 容器，顺带清理同 repo 的 rollback-* tag
+	let repo = '';
+	if (match(name, /_old$/)) {
+		let r0 = run('docker inspect --format "{{.Config.Image}}" ' + shquote(name), 10);
+		repo = strip_tag(trim(r0.output));
+	}
+	// dockerd 29 的 `docker rm -f` 对不存在的容器也返回 0，不能只看 rc：
+	// 先确认存在，删后再 inspect 一次确认真的没了。
+	let pre = run('docker inspect --format x ' + shquote(name), 10);
+	if (pre.rc != 0)
+		return { ok: false, output: '容器不存在: ' + name, rc: 1 };
+	let r = run('docker rm -f ' + shquote(name), 30);
+	let post = run('docker inspect --format x ' + shquote(name), 10);
+	if (post.rc == 0)
+		return { ok: false, output: trim(r.output) || '删除后容器仍然存在', rc: 1 };
+
+	let removed_tags = [];
+	if (repo != '') {
+		let t = run('docker images --format "{{.Repository}}:{{.Tag}}" ' + shquote(repo), 15);
+		let lines = split(trim(t.output), '\n');
+		for (let i = 0; i < length(lines); i++) {
+			let tag = trim(lines[i]);
+			if (match(tag, /:rollback-[0-9]{8}-[0-9]{6}$/)) {
+				let rr = run('docker rmi ' + shquote(tag), 30);
+				push(removed_tags, { tag: tag, ok: rr.rc == 0 });
+			}
+		}
+	}
+	return { ok: true, output: r.output, rc: 0, removed_tags: removed_tags };
+}
+
 function container_action(name, action) {
 	if (!valid_name(name))
 		return { error: 'invalid container name' };
@@ -561,35 +598,6 @@ function update_abort(job) {
 	    'pkill -KILL -P ' + pid + ' 2>/dev/null', 15);
 	write_file(jd + '/state', 'aborted\n');
 	return { ok: true, output: '已中断升级任务 ' + job };
-}
-
-function container_remove(name) {
-	if (!valid_name(name))
-		return { error: 'invalid container name' };
-
-	// 若删的是 _old 容器，顺带清理同 repo 的 rollback-* tag
-	let repo = '';
-	if (match(name, /_old$/)) {
-		let r0 = run('docker inspect --format "{{.Config.Image}}" ' + shquote(name), 10);
-		repo = strip_tag(trim(r0.output));
-	}
-	let r = run('docker rm -f ' + shquote(name), 30);
-	if (r.rc != 0)
-		return { ok: false, output: r.output, rc: r.rc };
-
-	let removed_tags = [];
-	if (repo != '') {
-		let t = run('docker images --format "{{.Repository}}:{{.Tag}}" ' + shquote(repo), 15);
-		let lines = split(trim(t.output), '\n');
-		for (let i = 0; i < length(lines); i++) {
-			let tag = trim(lines[i]);
-			if (match(tag, /:rollback-[0-9]{8}-[0-9]{6}$/)) {
-				let rr = run('docker rmi ' + shquote(tag), 30);
-				push(removed_tags, { tag: tag, ok: rr.rc == 0 });
-			}
-		}
-	}
-	return { ok: true, output: r.output, rc: 0, removed_tags: removed_tags };
 }
 
 function yaml_str(s) {
