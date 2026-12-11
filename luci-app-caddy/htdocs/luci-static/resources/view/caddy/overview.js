@@ -57,10 +57,14 @@ return view.extend({
 	original: '',
 
 	load: function() {
+		function safe(p, dflt) {
+			return p.then(function(r) { return r || dflt; })
+				.catch(function() { return dflt; });
+		}
 		return Promise.all([
-			callStatus(),
-			callGetConfig(),
-			callLogs(200)
+			safe(callStatus(), {}),
+			safe(callGetConfig(), {}),
+			safe(callLogs(200), {})
 		]);
 	},
 
