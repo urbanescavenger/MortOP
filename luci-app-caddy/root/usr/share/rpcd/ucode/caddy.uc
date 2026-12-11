@@ -81,12 +81,18 @@ function logs(tail) {
 }
 
 function module_list() {
-	let r = run(PROG + ' list-modules 2>/dev/null | grep -w -e layer4 -e webdav | tr "\\n" " "', 15);
+	// Only the top-level modules matter here; `layer4.*` submodules would
+	// otherwise flood the status page.
+	let r = run(PROG + ' list-modules 2>/dev/null | grep -x -e layer4 -e http.handlers.webdav | tr "\\n" " "', 15);
 	let out = [];
 	let parts = split(trim(r.output), ' ');
-	for (let i = 0; i < length(parts); i++)
-		if (parts[i] != '')
-			push(out, parts[i]);
+	for (let i = 0; i < length(parts); i++) {
+		let m = parts[i];
+		if (m == 'http.handlers.webdav')
+			m = 'webdav';
+		if (m != '')
+			push(out, m);
+	}
 	return out;
 }
 
@@ -149,6 +155,22 @@ function apply_config() {
 	if (r.rc == 0)
 		return { ok: true, method: 'reload', output: r.output };
 
+	// Reload failed. Two cases:
+	//   1) admin endpoint unreachable (Caddyfile has `admin off`, or the
+	//      instance died): the only way to apply is a restart.
+	//   2) admin reachable but the new config was rejected while loading:
+	//      the old config is still serving, so restarting would only create
+	//      downtime. Tell the caller to roll back the file and leave it be.
+	let out = r.output || '';
+	if (match(out, /caddy responded with error|HTTP [45][0-9][0-9]|loading new config/)) {
+		return {
+			ok: false,
+			method: 'reload',
+			admin_reachable: true,
+			output: 'reload 被 Caddy 拒绝，旧配置仍在运行（未重启）:\n' + out
+		};
+	}
+
 	let s = run(INIT + ' restart', 30);
 	run('sleep 3', 6);
 	let up = is_running();
@@ -200,8 +222,22 @@ function save_config(text) {
 			write_file(CONF, old);
 		else
 			run('rm -f ' + shquote(CONF), 5);
+
+		// Admin reachable -> old config never stopped serving; file rollback
+		// is enough, restarting would just add downtime.
+		if (a.admin_reachable) {
+			run('sleep 1', 3);
+			return {
+				ok: false,
+				stage: 'apply',
+				error: '新配置未被 Caddy 接受，已回滚到上一版；旧配置仍在运行，未重启',
+				output: a.output,
+				logs: logs(40)
+			};
+		}
+
 		let rr = run(INIT + ' restart', 30);
-		run('sleep 2', 5);
+		run('sleep 3', 6);
 		return {
 			ok: false,
 			stage: 'apply',

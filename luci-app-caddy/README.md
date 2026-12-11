@@ -6,13 +6,18 @@
 
 ## 功能
 
-- 查看服务状态：运行中/停止、pid、版本、已编入的 layer4/webdav 模块、
-  配置文件大小/修改时间、备份数量
+- 查看服务状态：运行中/停止、pid、版本、已编入的顶层 layer4/webdav
+  模块（不展开 layer4.* 子模块）、配置文件大小/修改时间、备份数量
 - 编辑 Caddyfile：
   - **仅校验**：`caddy validate`，不落盘
   - **保存并应用**：validate → 备份旧文件（保留最近 5 份）→ 写入 →
-    先 `caddy reload`，失败（例如 `admin off`）自动 `/etc/init.d/caddy restart`
-    → 重启后进程不在则自动回滚旧文件并再次 restart
+    先 `caddy reload`：
+    - reload 成功 → 完成；
+    - admin 接口不可达（Caddyfile 里 `admin off`）→ 自动
+      `/etc/init.d/caddy restart`；
+    - admin 可达但新配置被拒绝（例如端口被占）→ 旧配置仍在运行，
+      **只回滚文件、不重启**，避免无谓停机；
+    - restart 后进程不在 → 回滚旧文件并再次 restart
 - 服务操作：启动 / 停止 / 重启、开机自启开关
 - 日志：`logread -e caddy` 最近 200/300 行，可手动刷新
 
